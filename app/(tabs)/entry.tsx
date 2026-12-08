@@ -1,45 +1,73 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert } from 'react-native';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  Alert,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useLedgerStore } from '../../lib/store';
 import { translations } from '../../lib/translations';
 import { theme } from '../../lib/theme';
-import { ArrowLeft, Check, Search, MapPin, NotebookPen, X, Droplet, Tractor, ShieldAlert, Wheat, Users } from 'lucide-react-native';
+import { useResponsiveLayout } from '../../lib/responsive';
+import {
+  ArrowLeft,
+  Check,
+  Search,
+  NotebookPen,
+  X,
+  Droplet,
+  Tractor,
+  ShieldAlert,
+  Wheat,
+  Users,
+} from 'lucide-react-native';
 
 const SERVICES = [
-  { key: "water", label: "पानी", emoji: "💧", Icon: Droplet, color: "#1d4ed8", bg: "#dbeafe" },
-  { key: "tractor", label: "ट्रैक्टर", emoji: "🚜", Icon: Tractor, color: "#b45309", bg: "#fef3c7" },
-  { key: "spray", label: "स्प्रे", emoji: "🌿", Icon: ShieldAlert, color: "#15803d", bg: "#dcfce7" },
-  { key: "seeds", label: "बीज", emoji: "🌾", Icon: Wheat, color: "#7c3aed", bg: "#ede9fe" },
-  { key: "labor", label: "मज़दूरी", emoji: "👷", Icon: Users, color: "#0f766e", bg: "#ccfbf1" },
+  { key: 'water', label: 'पानी', emoji: '💧', Icon: Droplet, color: '#1d4ed8', bg: '#dbeafe' },
+  { key: 'tractor', label: 'ट्रैक्टर', emoji: '🚜', Icon: Tractor, color: '#b45309', bg: '#fef3c7' },
+  { key: 'spray', label: 'स्प्रे', emoji: '🌿', Icon: ShieldAlert, color: '#15803d', bg: '#dcfce7' },
+  { key: 'seeds', label: 'बीज', emoji: '🌾', Icon: Wheat, color: '#7c3aed', bg: '#ede9fe' },
+  { key: 'labor', label: 'मज़दूरी', emoji: '👷', Icon: Users, color: '#0f766e', bg: '#ccfbf1' },
 ];
 
 const CROPS = [
-  { key: "wheat", label: "गेहूं", emoji: "🌾" },
-  { key: "paddy", label: "धान", emoji: "🌿" },
-  { key: "potato", label: "आलू", emoji: "🥔" },
-  { key: "sugarcane", label: "गन्ना", emoji: "🎋" },
-  { key: "mustard", label: "सरसों", emoji: "🌻" },
+  { key: 'wheat', label: 'गेहूं', emoji: '🌾' },
+  { key: 'paddy', label: 'धान', emoji: '🌿' },
+  { key: 'potato', label: 'आलू', emoji: '🥔' },
+  { key: 'sugarcane', label: 'गन्ना', emoji: '🎋' },
+  { key: 'mustard', label: 'सरसों', emoji: '🌻' },
 ];
 
 export default function AddServiceEntryPage() {
   const router = useRouter();
+  const { farmerId: paramFarmerId } = useLocalSearchParams<{ farmerId?: string }>();
+  const { isSplitView } = useResponsiveLayout();
   const { farmers, activeRates, addEntry, language } = useLedgerStore();
   const t = translations[language];
 
-  const [selectedFarmerId, setSelectedFarmerId] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedService, setSelectedService] = useState("");
-  const [selectedCrop, setSelectedCrop] = useState("wheat");
+  const [selectedFarmerId, setSelectedFarmerId] = useState(paramFarmerId || '');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedService, setSelectedService] = useState('');
+  const [selectedCrop, setSelectedCrop] = useState('wheat');
   const [area, setArea] = useState(1);
   const [customRate, setCustomRate] = useState<number | null>(null);
   const [entryDate, setEntryDate] = useState(new Date());
-  const [notes, setNotes] = useState("");
+  const [notes, setNotes] = useState('');
   const [showNotes, setShowNotes] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [entryMode, setEntryMode] = useState<"service" | "remark">("service");
-  const [manualAmount, setManualAmount] = useState("");
+  const [entryMode, setEntryMode] = useState<'service' | 'remark'>('service');
+  const [manualAmount, setManualAmount] = useState('');
+
+  useEffect(() => {
+    if (paramFarmerId) {
+      setSelectedFarmerId(paramFarmerId);
+    }
+  }, [paramFarmerId]);
 
   useEffect(() => {
     if (activeRates.length > 0 && !selectedService) {
@@ -47,22 +75,34 @@ export default function AddServiceEntryPage() {
     }
   }, [activeRates, selectedService]);
 
-  const selectedFarmer = useMemo(() => farmers.find(f => f.id === selectedFarmerId), [farmers, selectedFarmerId]);
+  const selectedFarmer = useMemo(
+    () => farmers.find((f) => f.id === selectedFarmerId),
+    [farmers, selectedFarmerId]
+  );
 
-  const filteredFarmers = useMemo(() =>
-    farmers.filter(f =>
-      f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (f.villageName || "").toLowerCase().includes(searchQuery.toLowerCase())
-    ),
+  const filteredFarmers = useMemo(
+    () =>
+      farmers.filter(
+        (f) =>
+          f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          (f.villageName || '').toLowerCase().includes(searchQuery.toLowerCase())
+      ),
     [farmers, searchQuery]
   );
 
-  const currentRate = activeRates.find(r => r.name === selectedService);
+  const currentRate = activeRates.find((r) => r.name === selectedService);
   const rate = customRate ?? currentRate?.rate ?? 100;
-  const totalAmount = entryMode === "service" ? Number((area * rate).toFixed(2)) : (Number(manualAmount) || 0);
+  const totalAmount =
+    entryMode === 'service'
+      ? Number((area * rate).toFixed(2))
+      : Number(manualAmount) || 0;
+
+  const selectedServiceInfo =
+    SERVICES.find((s) => s.key === selectedService) || SERVICES[0];
+  const selectedCropInfo = CROPS.find((c) => c.key === selectedCrop) || CROPS[0];
 
   const handleAreaChange = (delta: number) =>
-    setArea(prev => Math.max(0.5, Number((prev + delta).toFixed(1))));
+    setArea((prev) => Math.max(0.5, Number((prev + delta).toFixed(1))));
 
   const handleDateChange = (days: number) => {
     const d = new Date(entryDate);
@@ -71,23 +111,26 @@ export default function AddServiceEntryPage() {
   };
 
   const handleSave = async () => {
-    if (!selectedFarmerId) return;
-    if (entryMode === "remark" && !notes.trim()) {
-      Alert.alert("रिमार्क", "कृपया रिमार्क/विवरण दर्ज करें");
+    if (!selectedFarmerId) {
+      Alert.alert('किसान चुनें', 'कृपया पहले किसान का चयन करें।');
       return;
     }
-    if (entryMode === "remark" && (!manualAmount || Number(manualAmount) <= 0)) {
-      Alert.alert("रिमार्क", "कृपया सही राशि दर्ज करें");
+    if (entryMode === 'remark' && !notes.trim()) {
+      Alert.alert('रिमार्क', 'कृपया रिमार्क/विवरण दर्ज करें');
+      return;
+    }
+    if (entryMode === 'remark' && (!manualAmount || Number(manualAmount) <= 0)) {
+      Alert.alert('रिमार्क', 'कृपया सही राशि दर्ज करें');
       return;
     }
     try {
       setIsSaving(true);
-      if (entryMode === "remark") {
+      if (entryMode === 'remark') {
         const amt = Number(manualAmount);
         await addEntry(
           selectedFarmerId,
-          "मैनुअल (Manual)",
-          "अन्य (N/A)",
+          'मैनुअल (Manual)',
+          'अन्य (N/A)',
           1,
           amt,
           entryDate.toISOString(),
@@ -95,9 +138,24 @@ export default function AddServiceEntryPage() {
           amt
         );
       } else {
-        await addEntry(selectedFarmerId, selectedService, selectedCrop, area, rate, entryDate.toISOString(), notes);
+        await addEntry(
+          selectedFarmerId,
+          selectedService,
+          selectedCrop,
+          area,
+          rate,
+          entryDate.toISOString(),
+          notes
+        );
       }
-      router.push(`/farmer/${selectedFarmerId}`);
+      if (isSplitView) {
+        router.push({
+          pathname: '/(tabs)/farmers',
+          params: { selectedFarmerId },
+        });
+      } else {
+        router.push(`/farmer/${selectedFarmerId}`);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -105,9 +163,361 @@ export default function AddServiceEntryPage() {
     }
   };
 
+  const renderFarmerSelector = () =>
+    !selectedFarmer ? (
+      <View style={styles.searchCard}>
+        <View style={styles.searchHeader}>
+          <Search size={18} color="#94a3b8" />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder={t.searchFarmer}
+            style={styles.searchInput}
+          />
+          {searchQuery ? (
+            <TouchableOpacity onPress={() => setSearchQuery('')}>
+              <X size={16} color="#94a3b8" />
+            </TouchableOpacity>
+          ) : null}
+        </View>
+
+        <ScrollView
+          nestedScrollEnabled
+          style={[styles.resultsList, isSplitView && { maxHeight: 280 }]}
+        >
+          {filteredFarmers.length === 0 ? (
+            <Text style={styles.emptyResultsText}>कोई किसान नहीं मिला</Text>
+          ) : (
+            filteredFarmers.map((farmer) => (
+              <TouchableOpacity
+                key={farmer.id}
+                onPress={() => setSelectedFarmerId(farmer.id)}
+                style={styles.farmerSelectBtn}
+              >
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarText}>{farmer.name.charAt(0)}</Text>
+                </View>
+                <View>
+                  <Text style={styles.farmerName}>{farmer.name}</Text>
+                  <Text style={styles.farmerVillage}>📍 {farmer.villageName}</Text>
+                </View>
+              </TouchableOpacity>
+            ))
+          )}
+        </ScrollView>
+      </View>
+    ) : (
+      <View style={styles.selectedFarmerCard}>
+        <View style={styles.selectedLeft}>
+          <View style={styles.avatarLarge}>
+            <Text style={styles.avatarTextLarge}>{selectedFarmer.name.charAt(0)}</Text>
+          </View>
+          <View>
+            <Text style={styles.selectedName}>{selectedFarmer.name}</Text>
+            <Text style={styles.selectedVillage}>📍 {selectedFarmer.villageName}</Text>
+          </View>
+        </View>
+        <TouchableOpacity style={styles.changeBtn} onPress={() => setSelectedFarmerId('')}>
+          <Text style={styles.changeBtnText}>बदलें</Text>
+        </TouchableOpacity>
+      </View>
+    );
+
+  // ── TABLET TWO-COLUMN WORKBENCH ──
+  if (isSplitView) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top', 'right', 'bottom']}>
+        <View style={styles.tabletTopBar}>
+          <View>
+            <Text style={styles.headerTitle}>{t.addEntry}</Text>
+            <Text style={styles.headerSubtitle}>
+              {entryMode === 'service'
+                ? 'नया सेवा रिकॉर्ड • Tablet Workbench'
+                : 'सीधा हिसाब / रिमार्क एंट्री'}
+            </Text>
+          </View>
+
+          <View style={[styles.toggleRow, { width: 380, marginBottom: 0 }]}>
+            <TouchableOpacity
+              style={[styles.toggleBtn, entryMode === 'service' && styles.toggleBtnActive]}
+              onPress={() => setEntryMode('service')}
+            >
+              <Text
+                style={[styles.toggleText, entryMode === 'service' && styles.toggleTextActive]}
+              >
+                🚜 सेवा एंट्री
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.toggleRowBtn, styles.toggleBtn, entryMode === 'remark' && styles.toggleBtnActive]}
+              onPress={() => setEntryMode('remark')}
+            >
+              <Text
+                style={[styles.toggleText, entryMode === 'remark' && styles.toggleTextActive]}
+              >
+                📝 रिमार्क एंट्री
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <ScrollView
+          contentContainerStyle={styles.tabletScroll}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.tabletColumns}>
+            {/* LEFT COLUMN: Farmer + Services Grid + Crops Grid */}
+            <View style={styles.tabletLeftCol}>
+              <Text style={styles.label}>1. {t.selectFarmer}</Text>
+              {renderFarmerSelector()}
+
+              {entryMode === 'service' && activeRates.length > 0 && (
+                <View style={styles.card}>
+                  <Text style={styles.label}>2. सेवा चुनें (Service)</Text>
+                  <View style={styles.tabletGridWrap}>
+                    {activeRates.map((service) => {
+                      const info = SERVICES.find((s) => s.key === service.name) || SERVICES[0];
+                      const isActive = selectedService === service.name;
+                      return (
+                        <TouchableOpacity
+                          key={service.name}
+                          style={[
+                            styles.tabletServiceTile,
+                            isActive && { borderColor: info.color, backgroundColor: info.bg },
+                          ]}
+                          onPress={() => {
+                            setSelectedService(service.name);
+                            setCustomRate(null);
+                          }}
+                        >
+                          <Text style={styles.serviceEmoji}>{info.emoji}</Text>
+                          <Text
+                            style={[styles.serviceChipLabel, isActive && { color: info.color }]}
+                          >
+                            {info.label}
+                          </Text>
+                          <Text
+                            style={[styles.serviceChipRate, isActive && { color: info.color }]}
+                          >
+                            ₹{service.rate}/बीघा
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+
+              {entryMode === 'service' && (
+                <View style={styles.card}>
+                  <Text style={styles.label}>3. फसल चुनें (Crop)</Text>
+                  <View style={styles.tabletGridWrap}>
+                    {CROPS.map((crop) => {
+                      const isActive = selectedCrop === crop.key;
+                      return (
+                        <TouchableOpacity
+                          key={crop.key}
+                          onPress={() => setSelectedCrop(crop.key)}
+                          style={[
+                            styles.tabletCropTile,
+                            isActive && styles.cropChipActive,
+                          ]}
+                        >
+                          <Text style={styles.cropEmoji}>{crop.emoji}</Text>
+                          <Text style={[styles.cropLabel, isActive && styles.cropLabelActive]}>
+                            {crop.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+
+              {entryMode === 'remark' && (
+                <View style={styles.card}>
+                  <Text style={styles.label}>राशि (Amount)</Text>
+                  <View style={styles.amountInputWrap}>
+                    <Text style={styles.rupeePrefix}>₹</Text>
+                    <TextInput
+                      keyboardType="numeric"
+                      value={manualAmount}
+                      onChangeText={setManualAmount}
+                      placeholder="0"
+                      style={styles.amountInput}
+                    />
+                  </View>
+                </View>
+              )}
+            </View>
+
+            {/* RIGHT COLUMN: Area Stepper + Date + Notes + Live Receipt Card */}
+            <View style={styles.tabletRightCol}>
+              {entryMode === 'service' && (
+                <View style={styles.card}>
+                  <Text style={styles.labelCenter}>कितना बीघा? (Area & Rate)</Text>
+                  <View style={styles.stepperContainer}>
+                    <TouchableOpacity
+                      style={styles.stepBtn}
+                      onPress={() => handleAreaChange(-1)}
+                    >
+                      <Text style={styles.stepBtnText}>−</Text>
+                    </TouchableOpacity>
+
+                    <View style={styles.valWrap}>
+                      <Text style={styles.stepperVal}>{area}</Text>
+                      <Text style={styles.stepperSub}>बीघा</Text>
+
+                      <View style={styles.rateEditRow}>
+                        <Text style={styles.rateEditText}>दर: ₹</Text>
+                        <TextInput
+                          keyboardType="numeric"
+                          value={rate.toString()}
+                          onChangeText={(val) =>
+                            setCustomRate(Math.max(0, parseFloat(val) || 0))
+                          }
+                          style={styles.rateEditInput}
+                        />
+                        <Text style={styles.rateEditText}>/बीघा</Text>
+                      </View>
+                    </View>
+
+                    <TouchableOpacity
+                      style={[styles.stepBtn, styles.stepBtnActive]}
+                      onPress={() => handleAreaChange(1)}
+                    >
+                      <Text style={[styles.stepBtnText, { color: '#ffffff' }]}>+</Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={styles.presetsRow}>
+                    {[0.5, 1, 2, 3, 5].map((val) => (
+                      <TouchableOpacity
+                        key={val}
+                        onPress={() => setArea(val)}
+                        style={[styles.presetChip, area === val && styles.presetChipActive]}
+                      >
+                        <Text
+                          style={[
+                            styles.presetChipText,
+                            area === val && styles.presetChipTextActive,
+                          ]}
+                        >
+                          {val}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              <View style={styles.card}>
+                <Text style={styles.label}>तारीख व नोट्स (Date & Notes)</Text>
+                <View style={[styles.stepperContainer, { marginBottom: 12 }]}>
+                  <TouchableOpacity
+                    style={styles.stepBtn}
+                    onPress={() => handleDateChange(-1)}
+                  >
+                    <Text style={styles.stepBtnText}>←</Text>
+                  </TouchableOpacity>
+
+                  <View style={styles.valWrap}>
+                    <Text style={styles.dateValText}>
+                      {entryDate.toLocaleDateString('en-IN', {
+                        day: 'numeric',
+                        month: 'short',
+                      })}
+                    </Text>
+                    <Text style={styles.dateSubText}>
+                      {entryDate.toLocaleDateString('en-IN', {
+                        weekday: 'long',
+                        year: 'numeric',
+                      })}
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.stepBtn}
+                    onPress={() => handleDateChange(1)}
+                  >
+                    <Text style={styles.stepBtnText}>→</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <TextInput
+                  value={notes}
+                  onChangeText={setNotes}
+                  placeholder={
+                    entryMode === 'remark'
+                      ? 'रिमार्क / कारण लिखें (उदा. पुराना भाड़ा, खाद, आदि)...'
+                      : 'वैकल्पिक नोट...'
+                  }
+                  style={styles.notesArea}
+                  multiline
+                  numberOfLines={2}
+                />
+              </View>
+
+              {/* Live Receipt Preview & Save CTA */}
+              <View style={styles.receiptCard}>
+                <Text style={styles.receiptHeading}>BILL SUMMARY / रसीद सारांश</Text>
+                <View style={styles.receiptRow}>
+                  <Text style={styles.receiptKey}>किसान</Text>
+                  <Text style={styles.receiptVal}>
+                    {selectedFarmer?.name || 'चयन नहीं किया गया'}
+                  </Text>
+                </View>
+                {entryMode === 'service' ? (
+                  <>
+                    <View style={styles.receiptRow}>
+                      <Text style={styles.receiptKey}>सेवा व फसल</Text>
+                      <Text style={styles.receiptVal}>
+                        {selectedServiceInfo.emoji} {selectedServiceInfo.label} •{' '}
+                        {selectedCropInfo.emoji} {selectedCropInfo.label}
+                      </Text>
+                    </View>
+                    <View style={styles.receiptRow}>
+                      <Text style={styles.receiptKey}>गणना</Text>
+                      <Text style={styles.receiptVal}>
+                        {area} बीघा × ₹{rate}
+                      </Text>
+                    </View>
+                  </>
+                ) : null}
+
+                <View style={styles.receiptDivider} />
+
+                <View style={styles.receiptTotalRow}>
+                  <Text style={styles.receiptTotalLabel}>कुल देय राशि</Text>
+                  <Text style={styles.receiptTotalVal}>
+                    ₹{totalAmount.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+
+                <TouchableOpacity
+                  style={[
+                    styles.tabletSaveBtn,
+                    (!selectedFarmerId || isSaving) && { opacity: 0.55 },
+                  ]}
+                  onPress={handleSave}
+                  disabled={!selectedFarmerId || isSaving}
+                >
+                  <Check size={20} color={theme.colors.primary} />
+                  <Text style={styles.tabletSaveBtnText}>
+                    {isSaving ? 'सेव हो रहा है...' : 'एंट्री सेव करें (Save Entry)'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  // ── MOBILE PHONE SINGLE-COLUMN LAYOUT ──
   return (
     <SafeAreaView style={styles.container}>
-      {/* HEADER */}
       <View style={styles.header}>
         <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
           <ArrowLeft size={20} color="#0f172a" />
@@ -115,13 +525,12 @@ export default function AddServiceEntryPage() {
         <View>
           <Text style={styles.headerTitle}>{t.addEntry}</Text>
           <Text style={styles.headerSubtitle}>
-            {entryMode === "service" ? "नया सेवा रिकॉर्ड" : "सीधा हिसाब / रिमार्क एंट्री"}
+            {entryMode === 'service' ? 'नया सेवा रिकॉर्ड' : 'सीधा हिसाब / रिमार्क एंट्री'}
           </Text>
         </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* MODE TOGGLE */}
         <View style={styles.toggleRow}>
           <TouchableOpacity
             style={[styles.toggleBtn, entryMode === 'service' && styles.toggleBtnActive]}
@@ -141,66 +550,9 @@ export default function AddServiceEntryPage() {
           </TouchableOpacity>
         </View>
 
-        {/* FARMER SEARCH */}
-        {!selectedFarmer ? (
-          <View style={styles.searchCard}>
-            <View style={styles.searchHeader}>
-              <Search size={18} color="#94a3b8" />
-              <TextInput
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder={t.searchFarmer}
-                style={styles.searchInput}
-              />
-              {searchQuery ? (
-                <TouchableOpacity onPress={() => setSearchQuery("")}>
-                  <X size={16} color="#94a3b8" />
-                </TouchableOpacity>
-              ) : null}
-            </View>
+        {renderFarmerSelector()}
 
-            <ScrollView nestedScrollEnabled style={styles.resultsList}>
-              {filteredFarmers.length === 0 ? (
-                <Text style={styles.emptyResultsText}>कोई किसान नहीं मिला</Text>
-              ) : (
-                filteredFarmers.map((farmer) => (
-                  <TouchableOpacity
-                    key={farmer.id}
-                    onPress={() => setSelectedFarmerId(farmer.id)}
-                    style={styles.farmerSelectBtn}
-                  >
-                    <View style={styles.avatar}>
-                      <Text style={styles.avatarText}>{farmer.name.charAt(0)}</Text>
-                    </View>
-                    <View>
-                      <Text style={styles.farmerName}>{farmer.name}</Text>
-                      <Text style={styles.farmerVillage}>📍 {farmer.villageName}</Text>
-                    </View>
-                  </TouchableOpacity>
-                ))
-              )}
-            </ScrollView>
-          </View>
-        ) : (
-          /* SELECTED FARMER CHIP */
-          <View style={styles.selectedFarmerCard}>
-            <View style={styles.selectedLeft}>
-              <View style={styles.avatarLarge}>
-                <Text style={styles.avatarTextLarge}>{selectedFarmer.name.charAt(0)}</Text>
-              </View>
-              <View>
-                <Text style={styles.selectedName}>{selectedFarmer.name}</Text>
-                <Text style={styles.selectedVillage}>📍 {selectedFarmer.villageName}</Text>
-              </View>
-            </View>
-            <TouchableOpacity style={styles.changeBtn} onPress={() => setSelectedFarmerId("")}>
-              <Text style={styles.changeBtnText}>बदलें</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {/* MANUAL AMOUNT FOR REMARK ONLY */}
-        {selectedFarmer && entryMode === "remark" ? (
+        {selectedFarmer && entryMode === 'remark' ? (
           <View style={styles.card}>
             <Text style={styles.label}>राशि (Amount)</Text>
             <View style={styles.amountInputWrap}>
@@ -216,23 +568,32 @@ export default function AddServiceEntryPage() {
           </View>
         ) : null}
 
-        {/* SERVICE SELECTION */}
-        {selectedFarmer && activeRates.length > 0 && entryMode === "service" ? (
+        {selectedFarmer && activeRates.length > 0 && entryMode === 'service' ? (
           <View style={styles.serviceSection}>
             <Text style={styles.label}>सेवा चुनें</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.serviceRow}>
-              {activeRates.map(service => {
-                const info = SERVICES.find(s => s.key === service.name) || SERVICES[0];
+              {activeRates.map((service) => {
+                const info = SERVICES.find((s) => s.key === service.name) || SERVICES[0];
                 const isActive = selectedService === service.name;
                 return (
                   <TouchableOpacity
                     key={service.name}
-                    style={[styles.serviceChip, isActive && { borderColor: info.color, backgroundColor: info.bg }]}
-                    onPress={() => { setSelectedService(service.name); setCustomRate(null); }}
+                    style={[
+                      styles.serviceChip,
+                      isActive && { borderColor: info.color, backgroundColor: info.bg },
+                    ]}
+                    onPress={() => {
+                      setSelectedService(service.name);
+                      setCustomRate(null);
+                    }}
                   >
                     <Text style={styles.serviceEmoji}>{info.emoji}</Text>
-                    <Text style={[styles.serviceChipLabel, isActive && { color: info.color }]}>{info.label}</Text>
-                    <Text style={[styles.serviceChipRate, isActive && { color: info.color }]}>₹{service.rate}</Text>
+                    <Text style={[styles.serviceChipLabel, isActive && { color: info.color }]}>
+                      {info.label}
+                    </Text>
+                    <Text style={[styles.serviceChipRate, isActive && { color: info.color }]}>
+                      ₹{service.rate}
+                    </Text>
                   </TouchableOpacity>
                 );
               })}
@@ -240,8 +601,7 @@ export default function AddServiceEntryPage() {
           </View>
         ) : null}
 
-        {/* AREA STEPPER */}
-        {selectedFarmer && entryMode === "service" ? (
+        {selectedFarmer && entryMode === 'service' ? (
           <View style={styles.card}>
             <Text style={styles.labelCenter}>कितना बीघा?</Text>
             <View style={styles.stepperContainer}>
@@ -252,46 +612,50 @@ export default function AddServiceEntryPage() {
               <View style={styles.valWrap}>
                 <Text style={styles.stepperVal}>{area}</Text>
                 <Text style={styles.stepperSub}>बीघा</Text>
-                
-                {/* Rate edit */}
+
                 <View style={styles.rateEditRow}>
                   <Text style={styles.rateEditText}>दर: ₹</Text>
                   <TextInput
                     keyboardType="numeric"
                     value={rate.toString()}
-                    onChangeText={val => setCustomRate(Math.max(0, parseFloat(val) || 0))}
+                    onChangeText={(val) => setCustomRate(Math.max(0, parseFloat(val) || 0))}
                     style={styles.rateEditInput}
                   />
                   <Text style={styles.rateEditText}>/बीघा</Text>
                 </View>
               </View>
 
-              <TouchableOpacity style={[styles.stepBtn, styles.stepBtnActive]} onPress={() => handleAreaChange(1)}>
+              <TouchableOpacity
+                style={[styles.stepBtn, styles.stepBtnActive]}
+                onPress={() => handleAreaChange(1)}
+              >
                 <Text style={[styles.stepBtnText, { color: '#ffffff' }]}>+</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Quick area chips */}
             <View style={styles.presetsRow}>
-              {[0.5, 1, 2, 3, 5].map(val => (
+              {[0.5, 1, 2, 3, 5].map((val) => (
                 <TouchableOpacity
                   key={val}
                   onPress={() => setArea(val)}
                   style={[styles.presetChip, area === val && styles.presetChipActive]}
                 >
-                  <Text style={[styles.presetChipText, area === val && styles.presetChipTextActive]}>{val}</Text>
+                  <Text
+                    style={[styles.presetChipText, area === val && styles.presetChipTextActive]}
+                  >
+                    {val}
+                  </Text>
                 </TouchableOpacity>
               ))}
             </View>
           </View>
         ) : null}
 
-        {/* CROP SELECTION */}
-        {selectedFarmer && entryMode === "service" ? (
+        {selectedFarmer && entryMode === 'service' ? (
           <View style={styles.serviceSection}>
             <Text style={styles.label}>फसल</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.serviceRow}>
-              {CROPS.map(crop => {
+              {CROPS.map((crop) => {
                 const isActive = selectedCrop === crop.key;
                 return (
                   <TouchableOpacity
@@ -300,7 +664,9 @@ export default function AddServiceEntryPage() {
                     style={[styles.cropChip, isActive && styles.cropChipActive]}
                   >
                     <Text style={styles.cropEmoji}>{crop.emoji}</Text>
-                    <Text style={[styles.cropLabel, isActive && styles.cropLabelActive]}>{crop.label}</Text>
+                    <Text style={[styles.cropLabel, isActive && styles.cropLabelActive]}>
+                      {crop.label}
+                    </Text>
                   </TouchableOpacity>
                 );
               })}
@@ -308,7 +674,6 @@ export default function AddServiceEntryPage() {
           </View>
         ) : null}
 
-        {/* DATE PICKER */}
         {selectedFarmer ? (
           <View style={styles.card}>
             <Text style={styles.label}>एंट्री तारीख</Text>
@@ -319,10 +684,10 @@ export default function AddServiceEntryPage() {
 
               <View style={styles.valWrap}>
                 <Text style={styles.dateValText}>
-                  {entryDate.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                  {entryDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
                 </Text>
                 <Text style={styles.dateSubText}>
-                  {entryDate.toLocaleDateString("en-IN", { weekday: "long", year: "numeric" })}
+                  {entryDate.toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric' })}
                 </Text>
               </View>
 
@@ -333,21 +698,27 @@ export default function AddServiceEntryPage() {
           </View>
         ) : null}
 
-        {/* NOTES */}
         {selectedFarmer ? (
           <View style={styles.notesSection}>
-            {entryMode === "service" && !showNotes ? (
+            {entryMode === 'service' && !showNotes ? (
               <TouchableOpacity style={styles.addNotesBtn} onPress={() => setShowNotes(true)}>
                 <NotebookPen size={16} color="#94a3b8" />
                 <Text style={styles.addNotesText}>नोट जोड़ें</Text>
               </TouchableOpacity>
             ) : (
               <View>
-                <Text style={styles.label}>रिमार्क / नोट {entryMode === "remark" && <Text style={{ color: theme.colors.danger }}>*</Text>}</Text>
+                <Text style={styles.label}>
+                  रिमार्क / नोट{' '}
+                  {entryMode === 'remark' && <Text style={{ color: theme.colors.danger }}>*</Text>}
+                </Text>
                 <TextInput
                   value={notes}
                   onChangeText={setNotes}
-                  placeholder={entryMode === "remark" ? "रिमार्क / कारण लिखें (उदा. पुराना भाड़ा, खाद, आदि)..." : "वैकल्पिक नोट..."}
+                  placeholder={
+                    entryMode === 'remark'
+                      ? 'रिमार्क / कारण लिखें (उदा. पुराना भाड़ा, खाद, आदि)...'
+                      : 'वैकल्पिक नोट...'
+                  }
                   style={styles.notesArea}
                   multiline
                   numberOfLines={3}
@@ -356,24 +727,22 @@ export default function AddServiceEntryPage() {
             )}
           </View>
         ) : null}
-
       </ScrollView>
 
-      {/* STICKY SAVE BAR */}
       {selectedFarmerId ? (
         <View style={styles.saveBarContainer}>
           <View style={styles.saveBar}>
             <View>
               <Text style={styles.saveBarLabel}>कुल राशि</Text>
-              <Text style={styles.saveBarVal}>₹{totalAmount.toLocaleString("en-IN")}</Text>
+              <Text style={styles.saveBarVal}>₹{totalAmount.toLocaleString('en-IN')}</Text>
               <Text style={styles.saveBarSub} numberOfLines={1}>
-                {entryMode === "service" ? `${area} बीघा × ₹${rate}` : (notes || "रिमार्क एंट्री")}
+                {entryMode === 'service' ? `${area} बीघा × ₹${rate}` : notes || 'रिमार्क एंट्री'}
               </Text>
             </View>
 
             <TouchableOpacity style={styles.saveBtn} onPress={handleSave} disabled={isSaving}>
               <Check size={20} color={theme.colors.primary} />
-              <Text style={styles.saveBtnText}>{isSaving ? "सेव..." : "सेव करें"}</Text>
+              <Text style={styles.saveBtnText}>{isSaving ? 'सेव...' : 'सेव करें'}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -387,6 +756,123 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#f0fdf4',
   },
+  // Tablet workbench styles
+  tabletTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#dcfce7',
+  },
+  tabletScroll: {
+    padding: 20,
+    paddingBottom: 36,
+  },
+  tabletColumns: {
+    flexDirection: 'row',
+    gap: 18,
+    alignItems: 'flex-start',
+  },
+  tabletLeftCol: {
+    flex: 1.15,
+  },
+  tabletRightCol: {
+    flex: 1,
+  },
+  tabletGridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  tabletServiceTile: {
+    width: '31%',
+    minWidth: 105,
+    borderRadius: 14,
+    padding: 12,
+    backgroundColor: '#f8fafc',
+    borderColor: '#cbd5e1',
+    borderWidth: 1.5,
+    alignItems: 'center',
+    gap: 4,
+  },
+  tabletCropTile: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    backgroundColor: '#f8fafc',
+    borderColor: '#cbd5e1',
+    borderWidth: 1,
+    borderRadius: 12,
+  },
+  toggleRowBtn: {},
+  receiptCard: {
+    backgroundColor: theme.colors.primaryDark,
+    borderRadius: 22,
+    padding: 20,
+    gap: 10,
+  },
+  receiptHeading: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: 'rgba(204,251,241,0.8)',
+    letterSpacing: 1,
+  },
+  receiptRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  receiptKey: {
+    fontSize: 12,
+    color: 'rgba(204,251,241,0.75)',
+  },
+  receiptVal: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#ffffff',
+  },
+  receiptDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    marginVertical: 4,
+  },
+  receiptTotalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  receiptTotalLabel: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#ccfbf1',
+  },
+  receiptTotalVal: {
+    fontSize: 28,
+    fontWeight: '900',
+    color: '#ffffff',
+  },
+  tabletSaveBtn: {
+    marginTop: 6,
+    backgroundColor: '#ffffff',
+    borderRadius: 14,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  tabletSaveBtnText: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: theme.colors.primary,
+  },
+
+  // Mobile styles
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -458,7 +944,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
-    height: 56,
+    height: 54,
     borderBottomWidth: 1,
     borderBottomColor: '#f1f5f9',
   },
@@ -568,7 +1054,7 @@ const styles = StyleSheet.create({
     borderColor: '#cbd5e1',
     borderWidth: 1,
     borderRadius: 20,
-    padding: 20,
+    padding: 18,
     marginBottom: 16,
   },
   label: {
@@ -666,7 +1152,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   stepperVal: {
-    fontSize: 56,
+    fontSize: 52,
     fontWeight: '900',
     color: '#0f172a',
   },
@@ -674,7 +1160,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#94a3b8',
     fontWeight: '700',
-    marginTop: 4,
+    marginTop: 2,
   },
   rateEditRow: {
     flexDirection: 'row',
@@ -700,7 +1186,7 @@ const styles = StyleSheet.create({
   presetsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: 20,
+    marginTop: 18,
   },
   presetChip: {
     flex: 1,
@@ -788,7 +1274,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 12,
     fontSize: 13,
-    fontWeight: '550',
+    fontWeight: '500',
     color: '#0f172a',
     marginTop: 6,
     textAlignVertical: 'top',
@@ -816,7 +1302,7 @@ const styles = StyleSheet.create({
   },
   saveBarLabel: {
     fontSize: 10,
-    fontWeight: '850',
+    fontWeight: '800',
     color: 'rgba(204,251,241,0.8)',
     textTransform: 'uppercase',
   },

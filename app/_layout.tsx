@@ -3,11 +3,14 @@ import { Slot } from 'expo-router';
 import { useLedgerStore } from '../lib/store';
 import { StatusBar } from 'expo-status-bar';
 import { View, ActivityIndicator, Text, StyleSheet } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { theme } from '../lib/theme';
+import PinLockScreen from '../components/PinLockScreen';
 
 export default function RootLayout() {
-  const initialize = useLedgerStore(state => state.initialize);
-  const isInitialized = useLedgerStore(state => state.isInitialized);
+  const initialize = useLedgerStore((state) => state.initialize);
+  const isInitialized = useLedgerStore((state) => state.isInitialized);
+  const isPinLocked = useLedgerStore((state) => state.isPinLocked);
 
   useEffect(() => {
     initialize();
@@ -15,19 +18,21 @@ export default function RootLayout() {
 
   if (!isInitialized) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text style={styles.loadingText}>FarmMitra लोड हो रहा है...</Text>
-        <StatusBar style="auto" />
-      </View>
+      <SafeAreaProvider>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={theme.colors.primary} />
+          <Text style={styles.loadingText}>FarmMitra लोड हो रहा है...</Text>
+          <StatusBar style="auto" />
+        </View>
+      </SafeAreaProvider>
     );
   }
 
   return (
-    <>
-      <Slot />
+    <SafeAreaProvider>
+      {isPinLocked ? <PinLockScreen /> : <Slot />}
       <StatusBar style="auto" />
-    </>
+    </SafeAreaProvider>
   );
 }
 

@@ -1,15 +1,35 @@
-import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  Modal,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useLedgerStore } from '../../lib/store';
 import { translations } from '../../lib/translations';
 import { theme } from '../../lib/theme';
+import { useResponsiveLayout } from '../../lib/responsive';
 import VoiceInput from '../../components/VoiceInput';
-import { Plus, Search, MapPin, Phone as PhoneIcon, X, Check, Mic } from 'lucide-react-native';
+import FarmerLedgerPane from '../../components/FarmerLedgerPane';
+import {
+  Plus,
+  Search,
+  MapPin,
+  Phone as PhoneIcon,
+  X,
+  Check,
+  Mic,
+} from 'lucide-react-native';
 
 export default function FarmersList() {
   const router = useRouter();
+  const { selectedFarmerId: paramFarmerId } = useLocalSearchParams<{ selectedFarmerId?: string }>();
+  const { isSplitView } = useResponsiveLayout();
   const { farmers, entries, payments, villages, addFarmer, language } = useLedgerStore();
   const t = translations[language];
 
@@ -17,7 +37,8 @@ export default function FarmersList() {
   const [selectedVillageFilter, setSelectedVillageFilter] = useState('ALL');
   const [showAddForm, setShowAddForm] = useState(false);
   const [showVoiceAssistant, setShowVoiceAssistant] = useState(false);
-  
+  const [selectedFarmerId, setSelectedFarmerId] = useState<string | undefined>(paramFarmerId);
+
   // New Farmer Form inputs
   const [newName, setNewName] = useState('');
   const [newVillage, setNewVillage] = useState('');
@@ -26,40 +47,77 @@ export default function FarmersList() {
   const [formError, setFormError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
-  const activeVillages = Array.from(new Set([
-    ...villages.map(v => v.name),
-    ...farmers.map(f => f.villageName).filter(Boolean) as string[]
-  ]));
+  useEffect(() => {
+    if (paramFarmerId) {
+      setSelectedFarmerId(paramFarmerId);
+    }
+  }, [paramFarmerId]);
 
-  const farmersWithBalances = farmers.map(farmer => {
-    const farmerEntries = entries.filter(e => e.farmerId === farmer.id);
-    const farmerPayments = payments.filter(p => p.farmerId === farmer.id);
-    const totalDue = farmerEntries.reduce((sum, e) => sum + e.remainingAmount, 0);
-    const totalUnallocated = farmerPayments.reduce((sum, p) => sum + p.remainingAmount, 0);
-    return { ...farmer, balance: totalDue - totalUnallocated };
-  });
+  const activeVillages = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...villages.map((v) => v.name),
+          ...farmers.map((f) => f.villageName).filter(Boolean) as string[],
+        ])
+      ),
+    [villages, farmers]
+  );
 
-  const filteredFarmers = farmersWithBalances.filter(f => {
-    const matchesSearch =
-      f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (f.phone && f.phone.includes(searchQuery)) ||
-      (f.villageName && f.villageName.toLowerCase().includes(searchQuery.toLowerCase()));
-    const matchesVillage = selectedVillageFilter === 'ALL' || f.villageName === selectedVillageFilter;
-    return matchesSearch && matchesVillage;
-  }).sort((a, b) => b.balance - a.balance);
+  const farmersWithBalances = useMemo(
+    () =>
+      farmers.map((farmer) => {
+        const farmerEntries = entries.filter((e) => e.farmerId === farmer.id);
+        const farmerPayments = payments.filter((p) => p.farmerId === farmer.id);
+        const totalDue = farmerEntries.reduce((sum, e) => sum + e.remainingAmount, 0);
+        const totalUnallocated = farmerPayments.reduce((sum, p) => sum + p.remainingAmount, 0);
+        return { ...farmer, balance: totalDue - totalUnallocated };
+      }),
+    [farmers, entries, payments]
+  );
+
+  const filteredFarmers = useMemo(
+    () =>
+      farmersWithBalances
+        .filter((f) => {
+          const matchesSearch =
+            f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            (f.phone && f.phone.includes(searchQuery)) ||
+            (f.villageName && f.villageName.toLowerCase().includes(searchQuery.toLowerCase()));
+          const matchesVillage =
+            selectedVillageFilter === 'ALL' || f.villageName === selectedVillageFilter;
+          return matchesSearch && matchesVillage;
+        })
+        .sort((a, b) => b.balance - a.balance),
+    [farmersWithBalances, searchQuery, selectedVillageFilter]
+  );
+
+  const effectiveSelectedId = useMemo(() => {
+    if (selectedFarmerId && farmers.some((f) => f.id === selectedFarmerId)) {
+      return selectedFarmerId;
+    }
+    return filteredFarmers[0]?.id || farmers[0]?.id;
+  }, [selectedFarmerId, farmers, filteredFarmers]);
 
   const handleAddFarmerSubmit = async () => {
-    if (!newName.trim()) { setFormError('किसान का नाम दर्ज करें'); return; }
-    if (!newVillage.trim()) { setFormError('गांव का नाम दर्ज करें'); return; }
+    if (!newName.trim()) {
+      setFormError('किसान का नाम दर्ज करें');
+      return;
+    }
+    if (!newVillage.trim()) {
+      setFormError('गांव का नाम दर्ज करें');
+      return;
+    }
     setFormError('');
     setIsSaving(true);
     try {
-      await addFarmer(newName, newVillage, newPhone, newNotes);
-      setNewName(''); 
-      setNewVillage(''); 
-      setNewPhone(''); 
+      const created = await addFarmer(newName, newVillage, newPhone, newNotes);
+      setNewName('');
+      setNewVillage('');
+      setNewPhone('');
       setNewNotes('');
       setShowAddForm(false);
+      setSelectedFarmerId(created.id);
     } catch {
       setFormError('सेव करने में त्रुटि। फिर कोशिश करें।');
     } finally {
@@ -81,9 +139,308 @@ export default function FarmersList() {
     return { text: theme.colors.dangerDark, bg: theme.colors.dangerLight };
   };
 
+  const renderAddFarmerFormFields = () => (
+    <View style={isSplitView ? styles.modalFormCard : styles.formCard}>
+      <TouchableOpacity style={styles.closeBtn} onPress={() => setShowAddForm(false)}>
+        <X size={16} color="#94a3b8" />
+      </TouchableOpacity>
+
+      <Text style={styles.formTitle}>{t.addFarmer}</Text>
+
+      {formError ? (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorBannerText}>{formError}</Text>
+        </View>
+      ) : null}
+
+      <View style={styles.formGroup}>
+        <Text style={styles.label}>{t.farmerName} *</Text>
+        <TextInput
+          value={newName}
+          onChangeText={setNewName}
+          placeholder="जैसे: रामवीर सिंह"
+          style={styles.input}
+        />
+      </View>
+
+      <View style={styles.formGroup}>
+        <Text style={styles.label}>{t.village} *</Text>
+        <TextInput
+          value={newVillage}
+          onChangeText={setNewVillage}
+          placeholder="जैसे: रामपुर"
+          style={styles.input}
+        />
+        {activeVillages.length > 0 ? (
+          <View style={styles.villagesRow}>
+            <Text style={styles.recentLabel}>{t.recentVillages}:</Text>
+            <View style={styles.chipsWrap}>
+              {activeVillages.map((v) => (
+                <TouchableOpacity
+                  key={v}
+                  style={[styles.miniChip, newVillage === v && styles.miniChipActive]}
+                  onPress={() => setNewVillage(v)}
+                >
+                  <Text
+                    style={[styles.miniChipText, newVillage === v && styles.miniChipTextActive]}
+                  >
+                    {v}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        ) : null}
+      </View>
+
+      <View style={styles.formGroup}>
+        <Text style={styles.label}>{t.mobileOptional}</Text>
+        <TextInput
+          keyboardType="numeric"
+          maxLength={10}
+          value={newPhone}
+          onChangeText={(val) => setNewPhone(val.replace(/\D/g, ''))}
+          placeholder="जैसे: 9876543210"
+          style={styles.input}
+        />
+      </View>
+
+      <View style={styles.formGroup}>
+        <Text style={styles.label}>{t.notesOptional}</Text>
+        <TextInput
+          value={newNotes}
+          onChangeText={setNewNotes}
+          placeholder="जैसे: नलकूप के पास"
+          style={styles.input}
+        />
+      </View>
+
+      <View style={styles.formActions}>
+        <TouchableOpacity style={styles.formCancelBtn} onPress={() => setShowAddForm(false)}>
+          <Text style={styles.formCancelText}>{t.cancel}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.formSaveBtn}
+          onPress={handleAddFarmerSubmit}
+          disabled={isSaving}
+        >
+          <Check size={16} color="#ffffff" />
+          <Text style={styles.formSaveText}>{isSaving ? t.saving : t.save}</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+
+  const renderFarmerCard = (farmer: (typeof filteredFarmers)[number]) => {
+    const colors = getBalanceColor(farmer.balance);
+    const isSelected = isSplitView && effectiveSelectedId === farmer.id;
+
+    return (
+      <TouchableOpacity
+        key={farmer.id}
+        style={[styles.farmerCard, isSelected && styles.farmerCardSelected]}
+        onPress={() => {
+          if (isSplitView) {
+            setSelectedFarmerId(farmer.id);
+          } else {
+            router.push(`/farmer/${farmer.id}`);
+          }
+        }}
+      >
+        <View style={styles.farmerLeft}>
+          <View style={[styles.avatar, isSelected && styles.avatarSelected]}>
+            <Text style={styles.avatarText}>{farmer.name.charAt(0)}</Text>
+          </View>
+
+          <View style={styles.farmerInfo}>
+            <Text style={styles.farmerName} numberOfLines={1}>
+              {farmer.name}
+            </Text>
+            <View style={styles.farmerMetaRow}>
+              <View style={styles.metaLabelWrap}>
+                <MapPin size={10} color="#94a3b8" />
+                <Text style={styles.metaLabel}>{farmer.villageName || 'अज्ञात'}</Text>
+              </View>
+              {farmer.phone ? (
+                <View style={styles.metaLabelWrap}>
+                  <PhoneIcon size={10} color="#94a3b8" />
+                  <Text style={styles.metaLabel}>{farmer.phone}</Text>
+                </View>
+              ) : null}
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.farmerRight}>
+          {farmer.balance > 0 ? (
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={[styles.balLabel, { color: colors.text }]}>बाकी</Text>
+              <Text style={[styles.balVal, { color: colors.text }]}>
+                ₹{farmer.balance.toLocaleString('en-IN')}
+              </Text>
+            </View>
+          ) : farmer.balance < 0 ? (
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={[styles.balLabel, { color: theme.colors.success }]}>अग्रिम</Text>
+              <Text style={[styles.balVal, { color: theme.colors.success }]}>
+                ₹{Math.abs(farmer.balance).toLocaleString('en-IN')}
+              </Text>
+            </View>
+          ) : (
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={[styles.balLabel, { color: theme.colors.success }]}>क्लियर ✓</Text>
+              <Text style={[styles.balVal, { color: theme.colors.success }]}>₹0</Text>
+            </View>
+          )}
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  // ── TABLET MASTER-DETAIL SPLIT VIEW ──
+  if (isSplitView) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top', 'right', 'bottom']}>
+        <View style={styles.splitRoot}>
+          {/* LEFT PANE: Searchable Farmer Directory */}
+          <View style={styles.masterPane}>
+            <View style={styles.masterHeader}>
+              <View>
+                <Text style={styles.title}>{t.farmers}</Text>
+                <Text style={styles.subtitle}>{farmers.length} किसान दर्ज हैं</Text>
+              </View>
+
+              <View style={styles.headerActions}>
+                <TouchableOpacity
+                  style={[styles.voiceBtn, showVoiceAssistant && styles.voiceBtnActive]}
+                  onPress={() => setShowVoiceAssistant(!showVoiceAssistant)}
+                >
+                  <Mic size={18} color={theme.colors.primary} />
+                </TouchableOpacity>
+
+                <TouchableOpacity style={styles.addBtn} onPress={() => setShowAddForm(true)}>
+                  <Plus size={16} color="#ffffff" />
+                  <Text style={styles.addBtnText}>
+                    {language === 'english' ? 'Add' : 'जोड़ें'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <View style={styles.masterControls}>
+              {showVoiceAssistant ? <VoiceInput onParsedResult={handleVoiceParsed} /> : null}
+
+              <View style={styles.searchRow}>
+                <Search size={18} color="#94a3b8" style={styles.searchIcon} />
+                <TextInput
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  placeholder={t.searchFarmer}
+                  style={styles.searchInput}
+                />
+                {searchQuery ? (
+                  <TouchableOpacity
+                    onPress={() => setSearchQuery('')}
+                    style={styles.searchClear}
+                  >
+                    <X size={14} color="#94a3b8" />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+
+              {activeVillages.length > 0 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.filtersScroll}
+                >
+                  <TouchableOpacity
+                    style={[
+                      styles.filterChip,
+                      selectedVillageFilter === 'ALL' && styles.filterChipActive,
+                    ]}
+                    onPress={() => setSelectedVillageFilter('ALL')}
+                  >
+                    <Text
+                      style={[
+                        styles.filterChipText,
+                        selectedVillageFilter === 'ALL' && styles.filterChipTextActive,
+                      ]}
+                    >
+                      {t.allVillages}
+                    </Text>
+                  </TouchableOpacity>
+                  {activeVillages.map((v) => (
+                    <TouchableOpacity
+                      key={v}
+                      style={[
+                        styles.filterChip,
+                        selectedVillageFilter === v && styles.filterChipActive,
+                      ]}
+                      onPress={() => setSelectedVillageFilter(v)}
+                    >
+                      <Text
+                        style={[
+                          styles.filterChipText,
+                          selectedVillageFilter === v && styles.filterChipTextActive,
+                        ]}
+                      >
+                        {v}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              ) : null}
+            </View>
+
+            <ScrollView
+              contentContainerStyle={styles.masterListScroll}
+              showsVerticalScrollIndicator={false}
+            >
+              {filteredFarmers.length === 0 ? (
+                <View style={styles.emptyView}>
+                  <Text style={styles.emptyIcon}>📭</Text>
+                  <Text style={styles.emptyTitle}>कोई किसान नहीं मिला</Text>
+                  <Text style={styles.emptyDesc}>ऊपर "+" बटन से किसान जोड़ें</Text>
+                </View>
+              ) : (
+                <View style={styles.farmersList}>
+                  {filteredFarmers.map(renderFarmerCard)}
+                </View>
+              )}
+            </ScrollView>
+          </View>
+
+          {/* RIGHT PANE: Embedded Live Farmer Ledger */}
+          <View style={styles.detailPane}>
+            <FarmerLedgerPane farmerId={effectiveSelectedId} isEmbedded />
+          </View>
+        </View>
+
+        {/* Add Farmer Modal on Tablet */}
+        <Modal
+          visible={showAddForm}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowAddForm(false)}
+        >
+          <View style={styles.modalBg}>
+            <ScrollView
+              contentContainerStyle={styles.modalScrollCenter}
+              showsVerticalScrollIndicator={false}
+            >
+              {renderAddFarmerFormFields()}
+            </ScrollView>
+          </View>
+        </Modal>
+      </SafeAreaView>
+    );
+  }
+
+  // ── MOBILE PHONE SINGLE-PANE VIEW ──
   return (
     <SafeAreaView style={styles.container}>
-      {/* Header */}
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>{t.farmers}</Text>
@@ -100,104 +457,17 @@ export default function FarmersList() {
 
           <TouchableOpacity style={styles.addBtn} onPress={() => setShowAddForm(true)}>
             <Plus size={16} color="#ffffff" />
-            <Text style={styles.addBtnText}>{language === 'english' ? 'Add' : 'जोड़ें'}</Text>
+            <Text style={styles.addBtnText}>
+              {language === 'english' ? 'Add' : 'जोड़ें'}
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Voice Assistant */}
-        {showVoiceAssistant ? (
-          <VoiceInput onParsedResult={handleVoiceParsed} />
-        ) : null}
+        {showVoiceAssistant ? <VoiceInput onParsedResult={handleVoiceParsed} /> : null}
+        {showAddForm ? renderAddFarmerFormFields() : null}
 
-        {/* Add Farmer Form */}
-        {showAddForm ? (
-          <View style={styles.formCard}>
-            <TouchableOpacity style={styles.closeBtn} onPress={() => setShowAddForm(false)}>
-              <X size={16} color="#94a3b8" />
-            </TouchableOpacity>
-
-            <Text style={styles.formTitle}>{t.addFarmer}</Text>
-
-            {formError ? (
-              <View style={styles.errorBanner}>
-                <Text style={styles.errorBannerText}>{formError}</Text>
-              </View>
-            ) : null}
-
-            <View style={styles.formGroup}>
-              <Text style={styles.label}>{t.farmerName} *</Text>
-              <TextInput
-                value={newName}
-                onChangeText={setNewName}
-                placeholder="जैसे: रामवीर सिंह"
-                style={styles.input}
-              />
-            </View>
-
-            <View style={styles.formGroup}>
-              <Text style={styles.label}>{t.village} *</Text>
-              <TextInput
-                value={newVillage}
-                onChangeText={setNewVillage}
-                placeholder="जैसे: रामपुर"
-                style={styles.input}
-              />
-              {activeVillages.length > 0 ? (
-                <View style={styles.villagesRow}>
-                  <Text style={styles.recentLabel}>{t.recentVillages}:</Text>
-                  <View style={styles.chipsWrap}>
-                    {activeVillages.map(v => (
-                      <TouchableOpacity
-                        key={v}
-                        style={[styles.miniChip, newVillage === v && styles.miniChipActive]}
-                        onPress={() => setNewVillage(v)}
-                      >
-                        <Text style={[styles.miniChipText, newVillage === v && styles.miniChipTextActive]}>{v}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </View>
-              ) : null}
-            </View>
-
-            <View style={styles.formGroup}>
-              <Text style={styles.label}>{t.mobileOptional}</Text>
-              <TextInput
-                keyboardType="numeric"
-                maxLength={10}
-                value={newPhone}
-                onChangeText={val => setNewPhone(val.replace(/\D/g, ''))}
-                placeholder="जैसे: 9876543210"
-                style={styles.input}
-              />
-            </View>
-
-            <View style={styles.formGroup}>
-              <Text style={styles.label}>{t.notesOptional}</Text>
-              <TextInput
-                value={newNotes}
-                onChangeText={setNewNotes}
-                placeholder="जैसे: नलकूप के पास"
-                style={styles.input}
-              />
-            </View>
-
-            <View style={styles.formActions}>
-              <TouchableOpacity style={styles.formCancelBtn} onPress={() => setShowAddForm(false)}>
-                <Text style={styles.formCancelText}>{t.cancel}</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.formSaveBtn} onPress={handleAddFarmerSubmit} disabled={isSaving}>
-                <Check size={16} color="#ffffff" />
-                <Text style={styles.formSaveText}>{isSaving ? t.saving : t.save}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ) : null}
-
-        {/* Search */}
         <View style={styles.searchRow}>
           <Search size={18} color="#94a3b8" style={styles.searchIcon} />
           <TextInput
@@ -213,24 +483,39 @@ export default function FarmersList() {
           ) : null}
         </View>
 
-        {/* Village Filters */}
         {activeVillages.length > 0 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filtersScroll}>
             <TouchableOpacity
-              style={[styles.filterChip, selectedVillageFilter === 'ALL' && styles.filterChipActive]}
+              style={[
+                styles.filterChip,
+                selectedVillageFilter === 'ALL' && styles.filterChipActive,
+              ]}
               onPress={() => setSelectedVillageFilter('ALL')}
             >
-              <Text style={[styles.filterChipText, selectedVillageFilter === 'ALL' && styles.filterChipTextActive]}>
+              <Text
+                style={[
+                  styles.filterChipText,
+                  selectedVillageFilter === 'ALL' && styles.filterChipTextActive,
+                ]}
+              >
                 {t.allVillages}
               </Text>
             </TouchableOpacity>
-            {activeVillages.map(v => (
+            {activeVillages.map((v) => (
               <TouchableOpacity
                 key={v}
-                style={[styles.filterChip, selectedVillageFilter === v && styles.filterChipActive]}
+                style={[
+                  styles.filterChip,
+                  selectedVillageFilter === v && styles.filterChipActive,
+                ]}
                 onPress={() => setSelectedVillageFilter(v)}
               >
-                <Text style={[styles.filterChipText, selectedVillageFilter === v && styles.filterChipTextActive]}>
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    selectedVillageFilter === v && styles.filterChipTextActive,
+                  ]}
+                >
                   {v}
                 </Text>
               </TouchableOpacity>
@@ -238,7 +523,6 @@ export default function FarmersList() {
           </ScrollView>
         ) : null}
 
-        {/* Farmers Cards List */}
         <View style={styles.farmersList}>
           {filteredFarmers.length === 0 ? (
             <View style={styles.emptyView}>
@@ -247,57 +531,7 @@ export default function FarmersList() {
               <Text style={styles.emptyDesc}>ऊपर "+" बटन से किसान जोड़ें</Text>
             </View>
           ) : (
-            filteredFarmers.map((farmer) => {
-              const colors = getBalanceColor(farmer.balance);
-              return (
-                <TouchableOpacity
-                  key={farmer.id}
-                  style={styles.farmerCard}
-                  onPress={() => router.push(`/farmer/${farmer.id}`)}
-                >
-                  <View style={styles.farmerLeft}>
-                    <View style={styles.avatar}>
-                      <Text style={styles.avatarText}>{farmer.name.charAt(0)}</Text>
-                    </View>
-
-                    <View style={styles.farmerInfo}>
-                      <Text style={styles.farmerName}>{farmer.name}</Text>
-                      <View style={styles.farmerMetaRow}>
-                        <View style={styles.metaLabelWrap}>
-                          <MapPin size={10} color="#94a3b8" />
-                          <Text style={styles.metaLabel}>{farmer.villageName || 'अज्ञात'}</Text>
-                        </View>
-                        {farmer.phone ? (
-                          <View style={styles.metaLabelWrap}>
-                            <PhoneIcon size={10} color="#94a3b8" />
-                            <Text style={styles.metaLabel}>{farmer.phone}</Text>
-                          </View>
-                        ) : null}
-                      </View>
-                    </View>
-                  </View>
-
-                  <View style={styles.farmerRight}>
-                    {farmer.balance > 0 ? (
-                      <View>
-                        <Text style={[styles.balLabel, { color: colors.text }]}>बाकी</Text>
-                        <Text style={[styles.balVal, { color: colors.text }]}>₹{farmer.balance.toLocaleString('en-IN')}</Text>
-                      </View>
-                    ) : farmer.balance < 0 ? (
-                      <View>
-                        <Text style={[styles.balLabel, { color: theme.colors.success }]}>अग्रिम</Text>
-                        <Text style={[styles.balVal, { color: theme.colors.success }]}>₹{Math.abs(farmer.balance).toLocaleString('en-IN')}</Text>
-                      </View>
-                    ) : (
-                      <View>
-                        <Text style={[styles.balLabel, { color: theme.colors.success }]}>क्लियर ✓</Text>
-                        <Text style={[styles.balVal, { color: theme.colors.success }]}>₹0</Text>
-                      </View>
-                    )}
-                  </View>
-                </TouchableOpacity>
-              );
-            })
+            filteredFarmers.map(renderFarmerCard)
           )}
         </View>
       </ScrollView>
@@ -310,6 +544,61 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#f0fdf4',
   },
+  // Tablet Split Layout
+  splitRoot: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  masterPane: {
+    width: '40%',
+    minWidth: 300,
+    maxWidth: 420,
+    borderRightWidth: 1,
+    borderRightColor: '#e2e8f0',
+    backgroundColor: '#f0fdf4',
+  },
+  masterHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 8,
+  },
+  masterControls: {
+    paddingHorizontal: 16,
+  },
+  masterListScroll: {
+    paddingHorizontal: 16,
+    paddingBottom: 24,
+  },
+  detailPane: {
+    flex: 1,
+    backgroundColor: '#f8fafc',
+  },
+  modalBg: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  modalScrollCenter: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalFormCard: {
+    width: '100%',
+    maxWidth: 480,
+    backgroundColor: '#ffffff',
+    borderColor: '#cbd5e1',
+    borderWidth: 1,
+    borderRadius: 22,
+    padding: 22,
+    position: 'relative',
+  },
+
+  // Mobile Header & Controls
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -383,6 +672,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#f1f5f9',
     alignItems: 'center',
     justifyContent: 'center',
+    zIndex: 2,
   },
   formTitle: {
     fontSize: 16,
@@ -419,7 +709,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 14,
     fontSize: 14,
-    fontWeight: '605',
+    fontWeight: '600',
     color: '#0f172a',
   },
   villagesRow: {
@@ -494,15 +784,14 @@ const styles = StyleSheet.create({
     borderColor: '#cbd5e1',
     borderRadius: 14,
     paddingHorizontal: 12,
-    marginVertical: 12,
-    position: 'relative',
+    marginVertical: 10,
   },
   searchIcon: {
     marginRight: 10,
   },
   searchInput: {
     flex: 1,
-    paddingVertical: 12,
+    paddingVertical: 11,
     fontSize: 14,
     color: '#0f172a',
     fontWeight: 'bold',
@@ -512,17 +801,17 @@ const styles = StyleSheet.create({
   },
   filtersScroll: {
     flexDirection: 'row',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   filterChip: {
     backgroundColor: '#ffffff',
     borderColor: '#cbd5e1',
     borderWidth: 1,
     borderRadius: 20,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
+    paddingVertical: 7,
+    paddingHorizontal: 14,
     marginRight: 8,
-    height: 38,
+    height: 36,
   },
   filterChipActive: {
     backgroundColor: theme.colors.primary,
@@ -567,6 +856,11 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     padding: 14,
   },
+  farmerCardSelected: {
+    borderColor: theme.colors.primary,
+    borderWidth: 2,
+    backgroundColor: '#f0fdf4',
+  },
   farmerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -580,6 +874,9 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  avatarSelected: {
+    backgroundColor: theme.colors.primaryDark,
   },
   avatarText: {
     fontSize: 18,

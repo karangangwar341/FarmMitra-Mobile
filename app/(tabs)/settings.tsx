@@ -1,25 +1,68 @@
-import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  Switch,
+  Modal,
+  Alert,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useLedgerStore, ServiceRateConfig } from '../../lib/store';
 import { translations, Language } from '../../lib/translations';
 import { theme } from '../../lib/theme';
-import { ArrowLeft, Settings2, Database, Trash2, LogOut, Check, RefreshCw } from 'lucide-react-native';
+import { useResponsiveLayout } from '../../lib/responsive';
+import {
+  ArrowLeft,
+  Settings2,
+  Database,
+  Check,
+  RefreshCw,
+  Lock,
+  ShieldCheck,
+  User,
+  CloudDownload,
+  X,
+  HardDrive,
+} from 'lucide-react-native';
+
+const SECURITY_QUESTIONS = [
+  "What is your mother's maiden name?",
+  'What was your first school name?',
+  'What is your birth city?',
+  'What is your favorite crop?',
+];
 
 export default function Settings() {
   const router = useRouter();
-  const { 
-    currentUser, 
-    language, 
-    setLanguage, 
-    activeRates, 
-    updateRates, 
-    isOffline, 
-    isSyncing, 
-    syncQueueLength, 
+  const { isSplitView } = useResponsiveLayout();
+  const {
+    currentUser,
+    language,
+    setLanguage,
+    activeRates,
+    updateRates,
+    updateProfile,
+    farmers,
+    entries,
+    payments,
+    villages,
+    isOffline,
+    isSyncing,
+    autoBackupEnabled,
+    setAutoBackupEnabled,
+    lastBackupAt,
+    syncQueueLength,
     syncWithCloud,
-    clearLocalCache
+    backupFullSnapshot,
+    enablePin,
+    disablePin,
+    lockApp,
+    restoreCloudAccountByPhone,
   } = useLedgerStore();
 
   const t = translations[language];
@@ -28,23 +71,68 @@ export default function Settings() {
   const [saveStatus, setSaveStatus] = useState('');
   const [syncStatus, setSyncStatus] = useState('');
 
+  // Profile edit state
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [nameInput, setNameInput] = useState(currentUser?.name || '');
+  const [businessInput, setBusinessInput] = useState(currentUser?.businessName || '');
+  const [phoneInput, setPhoneInput] = useState(currentUser?.phone || '');
+  const [profileStatus, setProfileStatus] = useState('');
+
+  // Optional PIN setup modal
+  const [showPinModal, setShowPinModal] = useState(false);
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [secQuestion, setSecQuestion] = useState(SECURITY_QUESTIONS[0]);
+  const [secAnswer, setSecAnswer] = useState('');
+  const [pinError, setPinError] = useState('');
+
+  // Optional Cloud Restore modal
+  const [showRestoreModal, setShowRestoreModal] = useState(false);
+  const [restorePhone, setRestorePhone] = useState('');
+  const [restorePin, setRestorePin] = useState('');
+  const [restoreError, setRestoreError] = useState('');
+  const [restoreBusy, setRestoreBusy] = useState(false);
+
+  useEffect(() => {
+    setRates(activeRates);
+  }, [activeRates]);
+
+  useEffect(() => {
+    setNameInput(currentUser?.name || '');
+    setBusinessInput(currentUser?.businessName || '');
+    setPhoneInput(currentUser?.phone || '');
+  }, [currentUser]);
+
   const handleRateChange = (serviceName: string, delta: number) => {
-    setRates(prev => prev.map(r => {
-      if (r.name === serviceName) {
-        return { ...r, rate: Math.max(0, r.rate + delta) };
-      }
-      return r;
-    }));
+    setRates((prev) =>
+      prev.map((r) => {
+        if (r.name === serviceName) {
+          return { ...r, rate: Math.max(0, r.rate + delta) };
+        }
+        return r;
+      })
+    );
   };
 
   const handleSaveRates = async () => {
     try {
       await updateRates(rates);
-      setSaveStatus('Rates saved successfully!');
+      setSaveStatus('Rates saved on device!');
       setTimeout(() => setSaveStatus(''), 2500);
-    } catch (err) {
+    } catch {
       setSaveStatus('Failed to save rates.');
     }
+  };
+
+  const handleSaveProfile = async () => {
+    await updateProfile({
+      name: nameInput,
+      businessName: businessInput,
+      phone: phoneInput,
+    });
+    setEditingProfile(false);
+    setProfileStatus('Profile saved!');
+    setTimeout(() => setProfileStatus(''), 2500);
   };
 
   const handleLanguageChange = async (lang: Language) => {
@@ -53,187 +141,527 @@ export default function Settings() {
 
   const handleManualSync = async () => {
     if (isOffline) {
-      setSyncStatus('Cannot sync: You are offline.');
-      setTimeout(() => setSyncStatus(''), 3000);
+      setSyncStatus('Offline: Data is safely stored on this device and will auto-backup online.');
+      setTimeout(() => setSyncStatus(''), 3500);
       return;
     }
 
     setSyncStatus('Backing up to cloud...');
-    const success = await syncWithCloud();
+    const success = syncQueueLength > 0 ? await syncWithCloud() : await backupFullSnapshot();
     if (success) {
-      setSyncStatus('Backup completed successfully!');
+      setSyncStatus('Cloud backup completed successfully!');
     } else {
-      setSyncStatus('Backup halted or failed. Try again.');
+      setSyncStatus('Backup could not reach server. Local data is safe.');
     }
-    setTimeout(() => setSyncStatus(''), 3000);
+    setTimeout(() => setSyncStatus(''), 3500);
   };
 
-  const handleLogout = async () => {
-    Alert.alert(
-      "साइन आउट",
-      "Are you sure you want to log out and clear the offline cache? MAKE SURE YOU SYNC PENDING CHANGES.",
-      [
-        { text: "Cancel", style: "cancel" },
-        { 
-          text: "Log Out", 
-          style: "destructive",
-          onPress: async () => {
-            await clearLocalCache();
-            router.replace('/(onboarding)');
-          }
-        }
-      ]
+  const handleTogglePin = async (nextVal: boolean) => {
+    if (nextVal) {
+      setPinError('');
+      setNewPin('');
+      setConfirmPin('');
+      setSecAnswer('');
+      setShowPinModal(true);
+    } else {
+      Alert.alert(
+        'Turn Off PIN Lock?',
+        'The app will open directly without asking for a PIN. All your data stays safe on this device.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Turn Off',
+            onPress: async () => {
+              await disablePin();
+            },
+          },
+        ]
+      );
+    }
+  };
+
+  const handleSavePinSetup = async () => {
+    if (newPin.length !== 4) {
+      setPinError('Please enter a 4-digit PIN.');
+      return;
+    }
+    if (newPin !== confirmPin) {
+      setPinError('PINs do not match.');
+      return;
+    }
+    await enablePin(newPin, secQuestion, secAnswer);
+    setShowPinModal(false);
+    Alert.alert('PIN Enabled', 'App Lock PIN is now active for future app launches.');
+  };
+
+  const handleRestoreBackup = async () => {
+    if (restorePhone.trim().length < 10 || restorePin.trim().length !== 4) {
+      setRestoreError('Enter 10-digit phone and 4-digit PIN.');
+      return;
+    }
+    setRestoreError('');
+    setRestoreBusy(true);
+    const res = await restoreCloudAccountByPhone(restorePhone, restorePin);
+    setRestoreBusy(false);
+    if (res.ok) {
+      setShowRestoreModal(false);
+      Alert.alert('Restored', 'Cloud backup has been restored to this device.');
+    } else {
+      setRestoreError(res.error || 'Restore failed.');
+    }
+  };
+
+  const renderProfileCard = () => (
+    <View style={styles.card}>
+      <View style={styles.sectionHeadingRow}>
+        <View style={styles.sectionHeadingLeft}>
+          <User size={15} color={theme.colors.primary} />
+          <Text style={styles.sectionHeadingText}>Operator & Business Profile</Text>
+        </View>
+        <TouchableOpacity onPress={() => setEditingProfile(!editingProfile)}>
+          <Text style={styles.editLinkText}>{editingProfile ? 'Cancel' : 'Edit'}</Text>
+        </TouchableOpacity>
+      </View>
+
+      {profileStatus ? (
+        <View style={styles.statusBanner}>
+          <Text style={styles.statusBannerText}>{profileStatus}</Text>
+        </View>
+      ) : null}
+
+      {editingProfile ? (
+        <View style={styles.editProfileWrap}>
+          <Text style={styles.inputLabel}>Business / Ledger Name</Text>
+          <TextInput
+            value={businessInput}
+            onChangeText={setBusinessInput}
+            placeholder="मेरा खेती खाता"
+            style={styles.textInput}
+          />
+          <Text style={styles.inputLabel}>Operator Name</Text>
+          <TextInput
+            value={nameInput}
+            onChangeText={setNameInput}
+            placeholder="Mitra Operator"
+            style={styles.textInput}
+          />
+          <Text style={styles.inputLabel}>Phone Number (Optional)</Text>
+          <TextInput
+            value={phoneInput}
+            onChangeText={(v) => setPhoneInput(v.replace(/\D/g, ''))}
+            placeholder="9876543210"
+            keyboardType="numeric"
+            maxLength={10}
+            style={styles.textInput}
+          />
+          <TouchableOpacity style={styles.saveRatesBtn} onPress={handleSaveProfile}>
+            <Check size={14} color="#ffffff" />
+            <Text style={styles.saveRatesText}>Save Profile</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View style={styles.profileRow}>
+          <View style={styles.profileAvatar}>
+            <Text style={styles.profileAvatarText}>
+              {currentUser?.name ? currentUser.name.charAt(0).toUpperCase() : 'M'}
+            </Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.profileName}>
+              {currentUser?.businessName || 'मेरा खेती खाता'}
+            </Text>
+            <Text style={styles.profileSub}>
+              {currentUser?.name || 'Mitra Operator'}
+              {currentUser?.phone ? ` • 📞 ${currentUser.phone}` : ' • Offline Local Account'}
+            </Text>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+
+  const renderRatesCard = () => (
+    <View style={styles.card}>
+      <View style={styles.sectionHeadingWrap}>
+        <Settings2 size={15} color={theme.colors.primary} />
+        <Text style={styles.sectionHeadingText}>{t.ratesConfig}</Text>
+      </View>
+
+      {saveStatus ? (
+        <View style={styles.statusBanner}>
+          <Text style={styles.statusBannerText}>{saveStatus}</Text>
+        </View>
+      ) : null}
+
+      <View style={styles.ratesList}>
+        {rates.map((item) => {
+          const localizedName = t[item.name as keyof typeof t] || item.name;
+          return (
+            <View key={item.name} style={styles.rateRow}>
+              <Text style={styles.rateLabel}>{localizedName}</Text>
+
+              <View style={styles.rateActions}>
+                <TouchableOpacity
+                  style={styles.miniQtyBtn}
+                  onPress={() => handleRateChange(item.name, -50)}
+                >
+                  <Text style={styles.miniQtyText}>-</Text>
+                </TouchableOpacity>
+                <Text style={styles.rateValueText}>₹{item.rate}</Text>
+                <TouchableOpacity
+                  style={styles.miniQtyBtn}
+                  onPress={() => handleRateChange(item.name, 50)}
+                >
+                  <Text style={styles.miniQtyText}>+</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          );
+        })}
+      </View>
+
+      <TouchableOpacity style={styles.saveRatesBtn} onPress={handleSaveRates}>
+        <Check size={14} color="#ffffff" />
+        <Text style={styles.saveRatesText}>Save Custom Rates</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  const renderLanguageCard = () => (
+    <View style={styles.card}>
+      <View style={styles.sectionHeadingWrap}>
+        <Settings2 size={15} color={theme.colors.primary} />
+        <Text style={styles.sectionHeadingText}>{t.chooseLanguage}</Text>
+      </View>
+
+      <View style={styles.languagesRow}>
+        {[
+          { code: 'english', label: 'English' },
+          { code: 'hindi', label: 'हिन्दी' },
+          { code: 'hinglish', label: 'Hinglish' },
+        ].map((lang) => {
+          const isSelected = language === lang.code;
+          return (
+            <TouchableOpacity
+              key={lang.code}
+              onPress={() => handleLanguageChange(lang.code as Language)}
+              style={[styles.langChip, isSelected && styles.langChipActive]}
+            >
+              <Text style={[styles.langChipText, isSelected && styles.langChipTextActive]}>
+                {lang.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+
+  const renderBackupCard = () => (
+    <View style={styles.card}>
+      <View style={styles.sectionHeadingWrap}>
+        <Database size={15} color={theme.colors.primary} />
+        <Text style={styles.sectionHeadingText}>{t.backupSync}</Text>
+      </View>
+
+      {syncStatus ? (
+        <View style={styles.statusBanner}>
+          <Text style={styles.statusBannerText}>{syncStatus}</Text>
+        </View>
+      ) : null}
+
+      <View style={styles.storageSummaryBox}>
+        <HardDrive size={18} color={theme.colors.primary} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.storageSummaryTitle}>Stored Safely on This Device</Text>
+          <Text style={styles.storageSummarySub}>
+            {farmers.length} Farmers • {entries.length} Entries • {payments.length} Payments •{' '}
+            {villages.length} Villages
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.switchRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.switchTitle}>Auto-Backup When Online</Text>
+          <Text style={styles.switchSub}>
+            Automatically backs up offline entries whenever internet connects
+          </Text>
+        </View>
+        <Switch
+          value={autoBackupEnabled}
+          onValueChange={setAutoBackupEnabled}
+          trackColor={{ false: '#cbd5e1', true: '#99f6e4' }}
+          thumbColor={autoBackupEnabled ? theme.colors.primary : '#f8fafc'}
+        />
+      </View>
+
+      <View style={styles.infoRow}>
+        <Text style={styles.infoLabel}>Pending backup items:</Text>
+        <Text
+          style={[
+            styles.infoVal,
+            syncQueueLength > 0 ? styles.infoValPending : styles.infoValSynced,
+          ]}
+        >
+          {syncQueueLength}
+        </Text>
+      </View>
+
+      <View style={styles.infoRow}>
+        <Text style={styles.infoLabel}>Connection status:</Text>
+        <Text style={[styles.infoVal, isOffline ? styles.infoValOffline : styles.infoValOnline]}>
+          {isOffline ? 'Offline (Working Locally)' : 'Online'}
+        </Text>
+      </View>
+
+      <View style={styles.infoRow}>
+        <Text style={styles.infoLabel}>Last cloud backup:</Text>
+        <Text style={styles.infoVal}>
+          {lastBackupAt
+            ? new Date(lastBackupAt).toLocaleString('en-IN', {
+                day: 'numeric',
+                month: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : 'Not backed up yet'}
+        </Text>
+      </View>
+
+      <TouchableOpacity
+        style={styles.syncBtn}
+        onPress={handleManualSync}
+        disabled={isSyncing}
+      >
+        <RefreshCw size={14} color={theme.colors.primary} />
+        <Text style={styles.syncBtnText}>
+          {isSyncing ? 'Backing up...' : t.syncNow}
+        </Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.restoreSecondaryBtn}
+        onPress={() => setShowRestoreModal(true)}
+      >
+        <CloudDownload size={14} color="#475569" />
+        <Text style={styles.restoreSecondaryText}>Restore Backup from Another Device</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  const renderOptionalPinCard = () => {
+    const pinEnabled = Boolean(currentUser?.pinEnabled && currentUser?.pinHash);
+
+    return (
+      <View style={styles.card}>
+        <View style={styles.sectionHeadingWrap}>
+          <Lock size={15} color={theme.colors.primary} />
+          <Text style={styles.sectionHeadingText}>Optional App PIN Lock</Text>
+        </View>
+
+        <View style={styles.switchRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.switchTitle}>Require 4-Digit PIN on Open</Text>
+            <Text style={styles.switchSub}>
+              Off by default so you open straight to your ledger. Enable only if you share this device.
+            </Text>
+          </View>
+          <Switch
+            value={pinEnabled}
+            onValueChange={handleTogglePin}
+            trackColor={{ false: '#cbd5e1', true: '#99f6e4' }}
+            thumbColor={pinEnabled ? theme.colors.primary : '#f8fafc'}
+          />
+        </View>
+
+        {pinEnabled ? (
+          <View style={styles.pinActionsRow}>
+            <TouchableOpacity
+              style={styles.pinActionBtn}
+              onPress={() => {
+                setPinError('');
+                setNewPin('');
+                setConfirmPin('');
+                setShowPinModal(true);
+              }}
+            >
+              <Text style={styles.pinActionText}>Change PIN</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.pinLockNowBtn} onPress={lockApp}>
+              <Lock size={14} color="#ffffff" />
+              <Text style={styles.pinLockNowText}>Lock Now</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.alwaysSignedInNote}>
+            <ShieldCheck size={16} color={theme.colors.primary} />
+            <Text style={styles.alwaysSignedInText}>
+              Always signed in on this device — zero login interruptions.
+            </Text>
+          </View>
+        )}
+      </View>
     );
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Header */}
+    <SafeAreaView style={styles.container} edges={['top', 'right', 'bottom']}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.push('/(tabs)')}>
-          <ArrowLeft size={20} color="#0f172a" />
-        </TouchableOpacity>
+        {!isSplitView && (
+          <TouchableOpacity style={styles.backBtn} onPress={() => router.push('/(tabs)')}>
+            <ArrowLeft size={20} color="#0f172a" />
+          </TouchableOpacity>
+        )}
         <View>
           <Text style={styles.headerTitle}>{t.settings}</Text>
-          <Text style={styles.headerSubtitle}>Operator Settings & Profile</Text>
+          <Text style={styles.headerSubtitle}>
+            Offline-First Storage, Cloud Backup & Optional Security
+          </Text>
         </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Profile Card */}
-        {currentUser ? (
-          <View style={styles.profileCard}>
-            <View style={styles.profileAvatar}>
-              <Text style={styles.profileAvatarText}>
-                {currentUser.name ? currentUser.name.charAt(0) : 'M'}
-              </Text>
+        {isSplitView ? (
+          <View style={styles.tabletGrid}>
+            <View style={styles.tabletCol}>
+              {renderProfileCard()}
+              {renderRatesCard()}
+              {renderLanguageCard()}
             </View>
-            <View>
-              <Text style={styles.profileName}>{currentUser.name || 'Mitra Operator'}</Text>
-              <Text style={styles.profilePhone}>📞 {currentUser.phone}</Text>
+            <View style={styles.tabletCol}>
+              {renderBackupCard()}
+              {renderOptionalPinCard()}
             </View>
           </View>
-        ) : null}
+        ) : (
+          <>
+            {renderProfileCard()}
+            {renderRatesCard()}
+            {renderLanguageCard()}
+            {renderBackupCard()}
+            {renderOptionalPinCard()}
+          </>
+        )}
+      </ScrollView>
 
-        {/* Section 1: Rates Config */}
-        <View style={styles.card}>
-          <View style={styles.sectionHeadingWrap}>
-            <Settings2 size={15} color={theme.colors.primary} />
-            <Text style={styles.sectionHeadingText}>{t.ratesConfig}</Text>
-          </View>
-
-          {saveStatus ? (
-            <View style={styles.statusBanner}>
-              <Text style={styles.statusBannerText}>{saveStatus}</Text>
+      {/* Optional PIN Setup Modal */}
+      <Modal
+        visible={showPinModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowPinModal(false)}
+      >
+        <View style={styles.modalBg}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Set Optional 4-Digit PIN</Text>
+              <TouchableOpacity onPress={() => setShowPinModal(false)}>
+                <X size={20} color="#64748b" />
+              </TouchableOpacity>
             </View>
-          ) : null}
 
-          <View style={styles.ratesList}>
-            {rates.map(item => {
-              const localizedName = t[item.name as keyof typeof t] || item.name;
-              return (
-                <View key={item.name} style={styles.rateRow}>
-                  <Text style={styles.rateLabel}>{localizedName}</Text>
-                  
-                  <View style={styles.rateActions}>
-                    <TouchableOpacity style={styles.miniQtyBtn} onPress={() => handleRateChange(item.name, -50)}>
-                      <Text style={styles.miniQtyText}>-</Text>
-                    </TouchableOpacity>
-                    <Text style={styles.rateValueText}>₹{item.rate}</Text>
-                    <TouchableOpacity style={styles.miniQtyBtn} onPress={() => handleRateChange(item.name, 50)}>
-                      <Text style={styles.miniQtyText}>+</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              );
-            })}
-          </View>
+            {pinError ? <Text style={styles.errorText}>{pinError}</Text> : null}
 
-          <TouchableOpacity style={styles.saveRatesBtn} onPress={handleSaveRates}>
-            <Check size={14} color="#ffffff" />
-            <Text style={styles.saveRatesText}>Save Custom Rates</Text>
-          </TouchableOpacity>
-        </View>
+            <TextInput
+              value={newPin}
+              onChangeText={(v) => setNewPin(v.replace(/\D/g, ''))}
+              placeholder="Enter 4-digit PIN"
+              keyboardType="numeric"
+              maxLength={4}
+              secureTextEntry
+              style={styles.textInput}
+            />
+            <TextInput
+              value={confirmPin}
+              onChangeText={(v) => setConfirmPin(v.replace(/\D/g, ''))}
+              placeholder="Confirm 4-digit PIN"
+              keyboardType="numeric"
+              maxLength={4}
+              secureTextEntry
+              style={styles.textInput}
+            />
 
-        {/* Section 2: Language Selection */}
-        <View style={styles.card}>
-          <View style={styles.sectionHeadingWrap}>
-            <Settings2 size={15} color={theme.colors.primary} />
-            <Text style={styles.sectionHeadingText}>{t.chooseLanguage}</Text>
-          </View>
-
-          <View style={styles.languagesRow}>
-            {[
-              { code: 'english', label: 'English' },
-              { code: 'hindi', label: 'हिन्दी' },
-              { code: 'hinglish', label: 'Hinglish' }
-            ].map(lang => {
-              const isSelected = language === lang.code;
-              return (
+            <Text style={styles.inputLabel}>Offline Recovery Question (Optional)</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 40 }}>
+              {SECURITY_QUESTIONS.map((q) => (
                 <TouchableOpacity
-                  key={lang.code}
-                  onPress={() => handleLanguageChange(lang.code as Language)}
-                  style={[styles.langChip, isSelected && styles.langChipActive]}
+                  key={q}
+                  onPress={() => setSecQuestion(q)}
+                  style={[styles.qChip, secQuestion === q && styles.qChipActive]}
                 >
-                  <Text style={[styles.langChipText, isSelected && styles.langChipTextActive]}>
-                    {lang.label}
+                  <Text
+                    style={[styles.qChipText, secQuestion === q && styles.qChipTextActive]}
+                  >
+                    {q}
                   </Text>
                 </TouchableOpacity>
-              );
-            })}
+              ))}
+            </ScrollView>
+
+            <TextInput
+              value={secAnswer}
+              onChangeText={setSecAnswer}
+              placeholder="Recovery Answer (Optional)"
+              style={styles.textInput}
+            />
+
+            <TouchableOpacity style={styles.saveRatesBtn} onPress={handleSavePinSetup}>
+              <Check size={16} color="#ffffff" />
+              <Text style={styles.saveRatesText}>Enable PIN Lock</Text>
+            </TouchableOpacity>
           </View>
         </View>
+      </Modal>
 
-        {/* Section 3: Backup & Sync */}
-        <View style={styles.card}>
-          <View style={styles.sectionHeadingWrap}>
-            <Database size={15} color={theme.colors.primary} />
-            <Text style={styles.sectionHeadingText}>{t.backupSync}</Text>
-          </View>
-
-          {syncStatus ? (
-            <View style={styles.statusBanner}>
-              <Text style={styles.statusBannerText}>{syncStatus}</Text>
+      {/* Optional Cloud Restore Modal */}
+      <Modal
+        visible={showRestoreModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowRestoreModal(false)}
+      >
+        <View style={styles.modalBg}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Restore Backup from Cloud</Text>
+              <TouchableOpacity onPress={() => setShowRestoreModal(false)}>
+                <X size={20} color="#64748b" />
+              </TouchableOpacity>
             </View>
-          ) : null}
-
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Pending sync items:</Text>
-            <Text style={[styles.infoVal, syncQueueLength > 0 ? styles.infoValPending : styles.infoValSynced]}>
-              {syncQueueLength}
+            <Text style={styles.switchSub}>
+              Enter the mobile number and PIN from your previous FarmMitra cloud account.
             </Text>
+            {restoreError ? <Text style={styles.errorText}>{restoreError}</Text> : null}
+            <TextInput
+              value={restorePhone}
+              onChangeText={(v) => setRestorePhone(v.replace(/\D/g, ''))}
+              placeholder="10-digit Mobile Number"
+              keyboardType="numeric"
+              maxLength={10}
+              style={styles.textInput}
+            />
+            <TextInput
+              value={restorePin}
+              onChangeText={(v) => setRestorePin(v.replace(/\D/g, ''))}
+              placeholder="4-digit PIN"
+              keyboardType="numeric"
+              maxLength={4}
+              secureTextEntry
+              style={styles.textInput}
+            />
+            <TouchableOpacity
+              style={styles.saveRatesBtn}
+              onPress={handleRestoreBackup}
+              disabled={restoreBusy}
+            >
+              <Text style={styles.saveRatesText}>
+                {restoreBusy ? 'Restoring...' : 'Restore Data to Device'}
+              </Text>
+            </TouchableOpacity>
           </View>
-
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Connection status:</Text>
-            <Text style={[styles.infoVal, isOffline ? styles.infoValOffline : styles.infoValOnline]}>
-              {isOffline ? 'Offline' : 'Online'}
-            </Text>
-          </View>
-
-          <TouchableOpacity style={styles.syncBtn} onPress={handleManualSync} disabled={isSyncing}>
-            <RefreshCw size={14} color={theme.colors.primary} />
-            <Text style={styles.syncBtnText}>{t.syncNow}</Text>
-          </TouchableOpacity>
         </View>
-
-        {/* Section 4: Logout */}
-        <View style={styles.card}>
-          <View style={styles.sectionHeadingWrap}>
-            <Trash2 size={15} color="#ef4444" />
-            <Text style={[styles.sectionHeadingText, { color: '#ef4444' }]}>Danger Zone</Text>
-          </View>
-          <Text style={styles.dangerDesc}>
-            Clearing local cache deletes all database records stored on this device. Backup your data before signing out.
-          </Text>
-          
-          <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
-            <LogOut size={14} color="#ffffff" />
-            <Text style={styles.logoutText}>Sign Out & Clear Device Cache</Text>
-          </TouchableOpacity>
-        </View>
-
-      </ScrollView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -247,7 +675,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     paddingVertical: 15,
   },
   backBtn: {
@@ -272,42 +700,16 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   scroll: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     paddingBottom: 40,
   },
-  profileCard: {
-    backgroundColor: '#ffffff',
-    borderColor: '#e2e8f0',
-    borderWidth: 1,
-    borderRadius: 20,
-    padding: 16,
+  tabletGrid: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    marginBottom: 16,
+    gap: 18,
+    alignItems: 'flex-start',
   },
-  profileAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: theme.colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  profileAvatarText: {
-    color: '#ffffff',
-    fontSize: 20,
-    fontWeight: 'bold',
-  },
-  profileName: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0f172a',
-  },
-  profilePhone: {
-    fontSize: 12,
-    color: '#94a3b8',
-    marginTop: 2,
+  tabletCol: {
+    flex: 1,
   },
   card: {
     backgroundColor: '#ffffff',
@@ -316,6 +718,20 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     padding: 16,
     marginBottom: 16,
+  },
+  sectionHeadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+    paddingBottom: 8,
+    marginBottom: 12,
+  },
+  sectionHeadingLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   sectionHeadingWrap: {
     flexDirection: 'row',
@@ -331,6 +747,57 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#475569',
     textTransform: 'uppercase',
+  },
+  editLinkText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: theme.colors.primary,
+  },
+  profileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  profileAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: theme.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileAvatarText: {
+    color: '#ffffff',
+    fontSize: 20,
+    fontWeight: 'bold',
+  },
+  profileName: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  profileSub: {
+    fontSize: 12,
+    color: '#64748b',
+    marginTop: 2,
+  },
+  editProfileWrap: {
+    gap: 8,
+  },
+  inputLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748b',
+  },
+  textInput: {
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: '#0f172a',
   },
   statusBanner: {
     backgroundColor: theme.colors.primaryLight,
@@ -394,6 +861,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+    marginTop: 4,
   },
   saveRatesText: {
     color: '#ffffff',
@@ -425,6 +893,46 @@ const styles = StyleSheet.create({
   langChipTextActive: {
     color: '#ffffff',
   },
+  storageSummaryBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+  },
+  storageSummaryTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  storageSummarySub: {
+    fontSize: 11,
+    color: '#475569',
+    marginTop: 2,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 8,
+    marginBottom: 6,
+  },
+  switchTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  switchSub: {
+    fontSize: 11,
+    color: '#64748b',
+    marginTop: 2,
+    lineHeight: 16,
+  },
   infoRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -432,12 +940,13 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   infoLabel: {
-    fontSize: 13,
+    fontSize: 12,
     color: '#64748b',
   },
   infoVal: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: 'bold',
+    color: '#0f172a',
   },
   infoValPending: {
     color: '#ef4444',
@@ -467,24 +976,118 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: theme.colors.primary,
   },
-  dangerDesc: {
-    fontSize: 11,
-    color: '#94a3b8',
-    lineHeight: 16,
-    marginBottom: 10,
-  },
-  logoutBtn: {
-    backgroundColor: '#ef4444',
+  restoreSecondaryBtn: {
+    marginTop: 8,
     borderRadius: 12,
-    paddingVertical: 12,
+    paddingVertical: 10,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
-  logoutText: {
-    color: '#ffffff',
+  restoreSecondaryText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  pinActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 8,
+  },
+  pinActionBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  pinActionText: {
     fontSize: 13,
-    fontWeight: 'bold',
+    fontWeight: '700',
+    color: '#334155',
+  },
+  pinLockNowBtn: {
+    flex: 1,
+    backgroundColor: theme.colors.primary,
+    borderRadius: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  pinLockNowText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+  alwaysSignedInNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#f0fdf4',
+    padding: 10,
+    borderRadius: 10,
+    marginTop: 6,
+  },
+  alwaysSignedInText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: theme.colors.primaryDark,
+  },
+  modalBg: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 440,
+    backgroundColor: '#ffffff',
+    borderRadius: 22,
+    padding: 20,
+    gap: 10,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '900',
+    color: '#0f172a',
+  },
+  errorText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#dc2626',
+  },
+  qChip: {
+    backgroundColor: '#f1f5f9',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginRight: 8,
+    justifyContent: 'center',
+  },
+  qChipActive: {
+    backgroundColor: theme.colors.primary,
+  },
+  qChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  qChipTextActive: {
+    color: '#ffffff',
   },
 });

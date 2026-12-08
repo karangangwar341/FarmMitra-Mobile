@@ -1,20 +1,39 @@
-import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  Alert,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useLedgerStore } from '../../lib/store';
 import { translations } from '../../lib/translations';
 import { theme } from '../../lib/theme';
-import { ArrowLeft, Check, Search, MapPin, X, CircleDollarSign, Smartphone, Landmark } from 'lucide-react-native';
+import { useResponsiveLayout } from '../../lib/responsive';
+import {
+  ArrowLeft,
+  Check,
+  Search,
+  X,
+  CircleDollarSign,
+  Smartphone,
+  Landmark,
+} from 'lucide-react-native';
 
 const QUICK_AMOUNTS = [500, 1000, 2000, 5000];
 
 export default function AddPayment() {
   const router = useRouter();
-  const { farmers, entries, addPayment, language } = useLedgerStore();
+  const { farmerId: paramFarmerId } = useLocalSearchParams<{ farmerId?: string }>();
+  const { isSplitView } = useResponsiveLayout();
+  const { farmers, entries, payments, addPayment, language } = useLedgerStore();
   const t = translations[language];
 
-  const [selectedFarmerId, setSelectedFarmerId] = useState('');
+  const [selectedFarmerId, setSelectedFarmerId] = useState(paramFarmerId || '');
   const [searchQuery, setSearchQuery] = useState('');
   const [amountStr, setAmountStr] = useState('');
   const [method, setMethod] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
@@ -22,29 +41,59 @@ export default function AddPayment() {
   const [paymentDate, setPaymentDate] = useState(new Date());
   const [isSaving, setIsSaving] = useState(false);
 
-  const selectedFarmer = farmers.find(f => f.id === selectedFarmerId);
+  useEffect(() => {
+    if (paramFarmerId) {
+      setSelectedFarmerId(paramFarmerId);
+    }
+  }, [paramFarmerId]);
 
-  const filteredFarmers = farmers.filter(f =>
-    f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (f.villageName && f.villageName.toLowerCase().includes(searchQuery.toLowerCase()))
+  const selectedFarmer = farmers.find((f) => f.id === selectedFarmerId);
+
+  const filteredFarmers = farmers.filter(
+    (f) =>
+      f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (f.villageName && f.villageName.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
-  const outstandingDues = entries
-    .filter(e => e.farmerId === selectedFarmerId)
+  const totalPendingEntries = entries
+    .filter((e) => e.farmerId === selectedFarmerId)
     .reduce((s, e) => s + e.remainingAmount, 0);
+  const totalUnallocatedPayments = payments
+    .filter((p) => p.farmerId === selectedFarmerId)
+    .reduce((s, p) => s + p.remainingAmount, 0);
+  const outstandingDues = Math.max(0, totalPendingEntries - totalUnallocatedPayments);
 
   const amount = parseFloat(amountStr) || 0;
   const isValid = !!selectedFarmerId && amount > 0;
+  const projectedBalance = outstandingDues - amount;
 
   const handleSavePayment = async () => {
     if (!isValid) return;
     setIsSaving(true);
     try {
-      await addPayment(selectedFarmerId, amount, method, paymentDate.toISOString(), notes);
-      Alert.alert("सफलता", t.paymentSaved || "भुगतान दर्ज किया गया!");
-      setTimeout(() => router.push(`/farmer/${selectedFarmerId}`), 300);
+      await addPayment(
+        selectedFarmerId,
+        amount,
+        method,
+        paymentDate.toISOString(),
+        notes
+      );
+      Alert.alert('सफलता', t.paymentSaved || 'भुगतान दर्ज किया गया!');
+      setAmountStr('');
+      setNotes('');
+      setTimeout(() => {
+        if (isSplitView) {
+          router.push({
+            pathname: '/(tabs)/farmers',
+            params: { selectedFarmerId },
+          });
+        } else {
+          router.push(`/farmer/${selectedFarmerId}`);
+        }
+      }, 250);
     } catch (err) {
       console.error('Payment failed', err);
+    } finally {
       setIsSaving(false);
     }
   };
@@ -61,9 +110,280 @@ export default function AddPayment() {
     { key: 'BANK', label: 'बैंक', emoji: '🏦', Icon: Landmark, color: '#1d4ed8', bg: '#dbeafe' },
   ];
 
+  const renderFarmerCard = () => (
+    <View style={styles.card}>
+      <Text style={styles.label}>Step 1 — किसान चुनें *</Text>
+
+      {selectedFarmerId && selectedFarmer ? (
+        <View style={styles.selectedFarmerCard}>
+          <View style={styles.selectedLeft}>
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{selectedFarmer.name.charAt(0)}</Text>
+            </View>
+            <View>
+              <Text style={styles.selectedName}>{selectedFarmer.name}</Text>
+              <Text style={styles.duesText}>
+                {outstandingDues > 0
+                  ? `बकाया: ₹${outstandingDues.toLocaleString('en-IN')}`
+                  : 'कोई बकाया नहीं (₹0)'}
+              </Text>
+            </View>
+          </View>
+          <TouchableOpacity style={styles.changeBtn} onPress={() => setSelectedFarmerId('')}>
+            <Text style={styles.changeBtnText}>बदलें</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View>
+          <View style={styles.searchRow}>
+            <Search size={16} color="#94a3b8" style={styles.searchIcon} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder={t.searchFarmer}
+              style={styles.searchInput}
+            />
+          </View>
+
+          <ScrollView
+            nestedScrollEnabled
+            style={[styles.resultsList, isSplitView && { maxHeight: 280 }]}
+          >
+            {filteredFarmers.length === 0 ? (
+              <Text style={styles.emptyResultsText}>
+                कोई किसान नहीं मिला। पहले किसान जोड़ें।
+              </Text>
+            ) : (
+              filteredFarmers.map((f) => {
+                const bal = entries
+                  .filter((e) => e.farmerId === f.id)
+                  .reduce((s, e) => s + e.remainingAmount, 0);
+                return (
+                  <TouchableOpacity
+                    key={f.id}
+                    onPress={() => {
+                      setSelectedFarmerId(f.id);
+                      setSearchQuery('');
+                    }}
+                    style={styles.farmerSelectBtn}
+                  >
+                    <View style={styles.avatarMini}>
+                      <Text style={styles.avatarTextMini}>{f.name.charAt(0)}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.farmerName}>{f.name}</Text>
+                      <Text style={styles.farmerVillage}>📍 {f.villageName}</Text>
+                    </View>
+                    {bal > 0 ? (
+                      <Text style={styles.farmerDues}>₹{bal.toLocaleString('en-IN')}</Text>
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })
+            )}
+          </ScrollView>
+        </View>
+      )}
+    </View>
+  );
+
+  const renderDateAndNotesCard = () => (
+    <View style={styles.card}>
+      <Text style={styles.label}>तारीख और नोट (Date & Notes)</Text>
+      <View style={styles.stepperContainer}>
+        <TouchableOpacity style={styles.stepBtn} onPress={() => handleDateChange(-1)}>
+          <Text style={styles.stepBtnText}>-1 दिन</Text>
+        </TouchableOpacity>
+
+        <View style={styles.dateWrap}>
+          <Text style={styles.dateText}>
+            {paymentDate.toLocaleDateString('en-IN', {
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+            })}
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          style={[styles.stepBtn, styles.todayBtn]}
+          onPress={() => setPaymentDate(new Date())}
+        >
+          <Text style={styles.todayBtnText}>आज</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.stepBtn} onPress={() => handleDateChange(1)}>
+          <Text style={styles.stepBtnText}>+1 दिन</Text>
+        </TouchableOpacity>
+      </View>
+
+      <TextInput
+        value={notes}
+        onChangeText={setNotes}
+        placeholder="भुगतान नोट (वैकल्पिक)"
+        style={styles.notesInput}
+      />
+    </View>
+  );
+
+  const renderAmountCard = () => (
+    <View style={styles.card}>
+      <Text style={styles.label}>Step 2 — {t.amountReceived} *</Text>
+      <View style={[styles.amountInputWrap, amount > 0 && { borderColor: theme.colors.primary }]}>
+        <Text style={styles.rupeePrefix}>₹</Text>
+        <TextInput
+          keyboardType="numeric"
+          value={amountStr}
+          onChangeText={setAmountStr}
+          placeholder="0"
+          style={styles.amountInput}
+        />
+        {amountStr ? (
+          <TouchableOpacity onPress={() => setAmountStr('')}>
+            <X size={18} color="#94a3b8" />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      {outstandingDues > 0 && selectedFarmerId ? (
+        <TouchableOpacity
+          style={styles.duesPayBtn}
+          onPress={() => setAmountStr(outstandingDues.toString())}
+        >
+          <Text style={styles.duesPayText}>पूरा बकाया भरें</Text>
+          <Text style={styles.duesPayText}>₹{outstandingDues.toLocaleString('en-IN')} →</Text>
+        </TouchableOpacity>
+      ) : null}
+
+      <View style={styles.presetsRow}>
+        {QUICK_AMOUNTS.map((amt) => (
+          <TouchableOpacity
+            key={amt}
+            onPress={() => setAmountStr(amt.toString())}
+            style={[
+              styles.presetChip,
+              parseFloat(amountStr) === amt && styles.presetChipActive,
+            ]}
+          >
+            <Text
+              style={[
+                styles.presetChipText,
+                parseFloat(amountStr) === amt && styles.presetChipTextActive,
+              ]}
+            >
+              ₹{amt >= 1000 ? `${amt / 1000}K` : amt}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </View>
+  );
+
+  const renderMethodCard = () => (
+    <View style={styles.card}>
+      <Text style={styles.label}>Step 3 — {t.paymentMethod}</Text>
+      <View style={styles.methodsRow}>
+        {paymentMethods.map((pm) => {
+          const isActive = method === pm.key;
+          return (
+            <TouchableOpacity
+              key={pm.key}
+              onPress={() => setMethod(pm.key as any)}
+              style={[
+                styles.methodChip,
+                isActive && { borderColor: pm.color, backgroundColor: pm.bg },
+              ]}
+            >
+              <Text style={styles.methodEmoji}>{pm.emoji}</Text>
+              <Text style={[styles.methodLabel, isActive && { color: pm.color }]}>
+                {pm.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+
+  // ── TABLET TWO-COLUMN PAYMENT WORKBENCH ──
+  if (isSplitView) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top', 'right', 'bottom']}>
+        <View style={styles.tabletTopBar}>
+          <View>
+            <Text style={styles.headerTitle}>{t.payments}</Text>
+            <Text style={styles.headerSubtitle}>भुगतान दर्ज करें • Tablet Workbench</Text>
+          </View>
+        </View>
+
+        <ScrollView contentContainerStyle={styles.tabletScroll} showsVerticalScrollIndicator={false}>
+          <View style={styles.tabletColumns}>
+            <View style={styles.tabletCol}>
+              {renderFarmerCard()}
+              {renderDateAndNotesCard()}
+            </View>
+
+            <View style={styles.tabletCol}>
+              {renderAmountCard()}
+              {renderMethodCard()}
+
+              {/* Live Ledger Impact Preview Card */}
+              <View style={styles.impactCard}>
+                <Text style={styles.impactTitle}>LEDGER IMPACT PREVIEW / हिसाब असर</Text>
+
+                <View style={styles.impactRow}>
+                  <Text style={styles.impactKey}>किसान</Text>
+                  <Text style={styles.impactVal}>
+                    {selectedFarmer?.name || 'चयन नहीं किया गया'}
+                  </Text>
+                </View>
+
+                <View style={styles.impactRow}>
+                  <Text style={styles.impactKey}>वर्तमान बकाया</Text>
+                  <Text style={styles.impactVal}>
+                    ₹{outstandingDues.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+
+                <View style={styles.impactRow}>
+                  <Text style={styles.impactKey}>यह भुगतान ({method})</Text>
+                  <Text style={[styles.impactVal, { color: '#86efac' }]}>
+                    - ₹{amount.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+
+                <View style={styles.impactDivider} />
+
+                <View style={styles.impactRow}>
+                  <Text style={styles.impactTotalLabel}>
+                    {projectedBalance < 0 ? 'नया अग्रिम (Advance)' : 'शेष बकाया'}
+                  </Text>
+                  <Text style={styles.impactTotalVal}>
+                    ₹{Math.abs(projectedBalance).toLocaleString('en-IN')}
+                  </Text>
+                </View>
+
+                <TouchableOpacity
+                  style={[styles.tabletSaveBtn, !isValid && { opacity: 0.5 }]}
+                  onPress={handleSavePayment}
+                  disabled={!isValid || isSaving}
+                >
+                  <Check size={20} color="#15803d" />
+                  <Text style={styles.tabletSaveBtnText}>
+                    {isSaving ? 'सेव हो रहा है...' : t.recordPayment}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  // ── MOBILE PHONE LAYOUT ──
   return (
     <SafeAreaView style={styles.container}>
-      {/* HEADER */}
       <View style={styles.header}>
         <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
           <ArrowLeft size={20} color="#0f172a" />
@@ -75,171 +395,12 @@ export default function AddPayment() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* STEP 1: SELECT FARMER */}
-        <View style={styles.card}>
-          <Text style={styles.label}>Step 1 — किसान चुनें *</Text>
-
-          {selectedFarmerId && selectedFarmer ? (
-            /* Selected farmer chip */
-            <View style={styles.selectedFarmerCard}>
-              <View style={styles.selectedLeft}>
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>{selectedFarmer.name.charAt(0)}</Text>
-                </View>
-                <View>
-                  <Text style={styles.selectedName}>{selectedFarmer.name}</Text>
-                  {outstandingDues > 0 ? (
-                    <Text style={styles.duesText}>बकाया: ₹{outstandingDues.toLocaleString('en-IN')}</Text>
-                  ) : null}
-                </View>
-              </View>
-              <TouchableOpacity style={styles.changeBtn} onPress={() => setSelectedFarmerId('')}>
-                <Text style={styles.changeBtnText}>बदलें</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            /* Farmer search input */
-            <View>
-              <View style={styles.searchRow}>
-                <Search size={16} color="#94a3b8" style={styles.searchIcon} />
-                <TextInput
-                  value={searchQuery}
-                  onChangeText={setSearchQuery}
-                  placeholder={t.searchFarmer}
-                  style={styles.searchInput}
-                />
-              </View>
-
-              <ScrollView nestedScrollEnabled style={styles.resultsList}>
-                {filteredFarmers.length === 0 ? (
-                  <Text style={styles.emptyResultsText}>कोई किसान नहीं मिला। पहले किसान जोड़ें।</Text>
-                ) : (
-                  filteredFarmers.map(f => {
-                    const bal = entries.filter(e => e.farmerId === f.id).reduce((s, e) => s + e.remainingAmount, 0);
-                    return (
-                      <TouchableOpacity
-                        key={f.id}
-                        onPress={() => { setSelectedFarmerId(f.id); setSearchQuery(''); }}
-                        style={styles.farmerSelectBtn}
-                      >
-                        <View style={styles.avatarMini}>
-                          <Text style={styles.avatarTextMini}>{f.name.charAt(0)}</Text>
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.farmerName}>{f.name}</Text>
-                          <Text style={styles.farmerVillage}>📍 {f.villageName}</Text>
-                        </View>
-                        {bal > 0 ? (
-                          <Text style={styles.farmerDues}>₹{bal.toLocaleString('en-IN')}</Text>
-                        ) : null}
-                      </TouchableOpacity>
-                    );
-                  })
-                )}
-              </ScrollView>
-            </View>
-          )}
-        </View>
-
-        {/* STEP 2: AMOUNT */}
-        <View style={styles.card}>
-          <Text style={styles.label}>Step 2 — {t.amountReceived} *</Text>
-          <View style={[styles.amountInputWrap, amount > 0 && { borderColor: theme.colors.primary }]}>
-            <Text style={styles.rupeePrefix}>₹</Text>
-            <TextInput
-              keyboardType="numeric"
-              value={amountStr}
-              onChangeText={setAmountStr}
-              placeholder="0"
-              style={styles.amountInput}
-            />
-            {amountStr ? (
-              <TouchableOpacity onPress={() => setAmountStr('')}>
-                <X size={18} color="#94a3b8" />
-              </TouchableOpacity>
-            ) : null}
-          </View>
-
-          {/* Full outstanding helper */}
-          {outstandingDues > 0 && selectedFarmerId ? (
-            <TouchableOpacity
-              style={styles.duesPayBtn}
-              onPress={() => setAmountStr(outstandingDues.toString())}
-            >
-              <Text style={styles.duesPayText}>पूरा बकाया भरें</Text>
-              <Text style={styles.duesPayText}>₹{outstandingDues.toLocaleString('en-IN')} →</Text>
-            </TouchableOpacity>
-          ) : null}
-
-          {/* Quick Amounts */}
-          <View style={styles.presetsRow}>
-            {QUICK_AMOUNTS.map(amt => (
-              <TouchableOpacity
-                key={amt}
-                onPress={() => setAmountStr(amt.toString())}
-                style={[styles.presetChip, parseFloat(amountStr) === amt && styles.presetChipActive]}
-              >
-                <Text style={[styles.presetChipText, parseFloat(amountStr) === amt && styles.presetChipTextActive]}>
-                  ₹{amt >= 1000 ? `${amt / 1000}K` : amt}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
-        {/* STEP 3: PAYMENT METHOD */}
-        <View style={styles.card}>
-          <Text style={styles.label}>Step 3 — {t.paymentMethod}</Text>
-          <View style={styles.methodsRow}>
-            {paymentMethods.map(pm => {
-              const isActive = method === pm.key;
-              return (
-                <TouchableOpacity
-                  key={pm.key}
-                  onPress={() => setMethod(pm.key as any)}
-                  style={[styles.methodChip, isActive && { borderColor: pm.color, backgroundColor: pm.bg }]}
-                >
-                  <Text style={styles.methodEmoji}>{pm.emoji}</Text>
-                  <Text style={[styles.methodLabel, isActive && { color: pm.color }]}>{pm.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-
-        {/* STEP 4: DATE & NOTES */}
-        <View style={styles.card}>
-          <Text style={styles.label}>Step 4 — तारीख और नोट</Text>
-          <View style={styles.stepperContainer}>
-            <TouchableOpacity style={styles.stepBtn} onPress={() => handleDateChange(-1)}>
-              <Text style={styles.stepBtnText}>-1 दिन</Text>
-            </TouchableOpacity>
-
-            <View style={styles.dateWrap}>
-              <Text style={styles.dateText}>
-                {paymentDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
-              </Text>
-            </View>
-
-            <TouchableOpacity style={[styles.stepBtn, styles.todayBtn]} onPress={() => setPaymentDate(new Date())}>
-              <Text style={styles.todayBtnText}>आज</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.stepBtn} onPress={() => handleDateChange(1)}>
-              <Text style={styles.stepBtnText}>+1 दिन</Text>
-            </TouchableOpacity>
-          </View>
-
-          <TextInput
-            value={notes}
-            onChangeText={setNotes}
-            placeholder="भुगतान नोट (वैकल्पिक)"
-            style={styles.notesInput}
-          />
-        </View>
+        {renderFarmerCard()}
+        {renderAmountCard()}
+        {renderMethodCard()}
+        {renderDateAndNotesCard()}
       </ScrollView>
 
-      {/* STICKY SAVE BAR */}
       <View style={styles.saveBar}>
         {amount > 0 ? (
           <View style={styles.previewRow}>
@@ -253,7 +414,7 @@ export default function AddPayment() {
           onPress={handleSavePayment}
           disabled={!isValid || isSaving}
         >
-          <Check size={22} color={isValid ? "#ffffff" : "#94a3b8"} />
+          <Check size={22} color={isValid ? '#ffffff' : '#94a3b8'} />
           <Text style={[styles.saveBtnText, isValid && styles.saveBtnTextActive]}>
             {isSaving ? 'सेव हो रहा है...' : t.recordPayment}
           </Text>
@@ -268,6 +429,82 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#f0fdf4',
   },
+  tabletTopBar: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#dcfce7',
+  },
+  tabletScroll: {
+    padding: 20,
+    paddingBottom: 36,
+  },
+  tabletColumns: {
+    flexDirection: 'row',
+    gap: 18,
+    alignItems: 'flex-start',
+  },
+  tabletCol: {
+    flex: 1,
+  },
+  impactCard: {
+    backgroundColor: '#14532d',
+    borderRadius: 22,
+    padding: 20,
+    gap: 10,
+  },
+  impactTitle: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: 'rgba(187,247,208,0.85)',
+    letterSpacing: 1,
+  },
+  impactRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  impactKey: {
+    fontSize: 12,
+    color: 'rgba(220,252,231,0.8)',
+  },
+  impactVal: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#ffffff',
+  },
+  impactDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    marginVertical: 4,
+  },
+  impactTotalLabel: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#bbf7d0',
+  },
+  impactTotalVal: {
+    fontSize: 26,
+    fontWeight: '900',
+    color: '#ffffff',
+  },
+  tabletSaveBtn: {
+    marginTop: 6,
+    backgroundColor: '#ffffff',
+    borderRadius: 14,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  tabletSaveBtnText: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: '#15803d',
+  },
+
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -577,7 +814,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     fontSize: 14,
     color: '#0f172a',
-    fontWeight: '605',
+    fontWeight: '600',
   },
   saveBar: {
     position: 'absolute',

@@ -273,7 +273,22 @@ export const localDB = {
     await saveJSON(STORAGE_KEYS.allocations, data.allocations);
   },
 
-  // Clear Database (e.g. on Logout)
+  async getAllRecords() {
+    const [villages, farmers, entries, payments, allocations] = await Promise.all([
+      getJSON<LocalVillage[]>(STORAGE_KEYS.villages, []),
+      getJSON<LocalFarmer[]>(STORAGE_KEYS.farmers, []),
+      getJSON<LocalEntry[]>(STORAGE_KEYS.entries, []),
+      getJSON<LocalPayment[]>(STORAGE_KEYS.payments, []),
+      getJSON<LocalAllocation[]>(STORAGE_KEYS.allocations, []),
+    ]);
+    return { villages, farmers, entries, payments, allocations };
+  },
+
+  async replaceQueue(queue: SyncQueueItem[]) {
+    await saveJSON(STORAGE_KEYS.syncQueue, queue);
+  },
+
+  // Clear Database (kept internal only for explicit cloud account switch/restore)
   async clearAllData() {
     await AsyncStorage.multiRemove(Object.values(STORAGE_KEYS));
   }
