@@ -2,7 +2,7 @@
   "expo": {
     "name": "FarmMitra",
     "slug": "farmmitra-mobile",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -13,6 +13,12 @@
         "expo-contacts",
         {
           "contactsPermission": "Allow FarmMitra to access your contacts so you can add farmers directly from your phonebook."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow FarmMitra to use the microphone so you can add work and payment entries by speaking."
         }
       ]
     ],
@@ -28,9 +34,10 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.karangangar.farmmitramobile",
-      "versionCode": 7,
+      "versionCode": 8,
       "permissions": [
         "android.permission.READ_CONTACTS",
+        "android.permission.RECORD_AUDIO",
         "android.permission.REQUEST_INSTALL_PACKAGES"
       ]
     },

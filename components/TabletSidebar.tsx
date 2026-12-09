@@ -14,6 +14,7 @@ import {
   CloudOff,
   CloudLightning,
   CheckCircle2,
+  Mic,
 } from 'lucide-react-native';
 
 interface TabletSidebarProps {
@@ -32,6 +33,7 @@ export default function TabletSidebar({ compact }: TabletSidebarProps) {
     isSyncing,
     syncQueueLength,
     syncWithCloud,
+    openVoiceModal,
   } = useLedgerStore();
 
   const t = translations[language];
@@ -108,6 +110,26 @@ export default function TabletSidebar({ compact }: TabletSidebarProps) {
       </View>
 
       <View style={styles.footer}>
+        <TouchableOpacity
+          style={[
+            styles.navItem,
+            compact && styles.navItemCompact,
+            { backgroundColor: '#f0fdf4', borderWidth: 1, borderColor: '#bbf7d0' },
+          ]}
+          onPress={() => openVoiceModal()}
+        >
+          <Mic size={20} color={theme.colors.primary} />
+          {!compact ? (
+            <Text style={[styles.navLabel, { color: theme.colors.primary }]} numberOfLines={1}>
+              {t.voiceEntryBtn}
+            </Text>
+          ) : (
+            <Text style={[styles.compactLabel, { color: theme.colors.primary }]} numberOfLines={1}>
+              Mic
+            </Text>
+          )}
+        </TouchableOpacity>
+
         {!compact && (
           <TouchableOpacity
             style={styles.pendingWidget}

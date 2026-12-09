@@ -29,6 +29,7 @@ import {
   FileText,
   IndianRupee,
   MapPin,
+  Mic,
   Plus,
   RefreshCw,
   TrendingDown,
@@ -57,6 +58,7 @@ export default function Dashboard() {
     syncQueueLength,
     isInitialized,
     syncWithCloud,
+    openVoiceModal,
   } = useLedgerStore();
 
   const t = translations[language];
@@ -406,6 +408,14 @@ export default function Dashboard() {
                         ? t.tapToBackup
                         : t.backedUpStatus}
                 </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.tabletVoiceBtn}
+                onPress={() => openVoiceModal()}
+              >
+                <Mic size={16} color={theme.colors.primary} />
+                <Text style={styles.tabletVoiceBtnText}>{t.voiceEntryBtn}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -872,7 +882,21 @@ export default function Dashboard() {
           </View>
         </View>
 
-        <View style={{ paddingHorizontal: 16, marginTop: 14 }}>
+        <View style={{ paddingHorizontal: 16, marginTop: 14, gap: 10 }}>
+          <TouchableOpacity
+            style={styles.voiceBannerBtn}
+            onPress={() => openVoiceModal()}
+          >
+            <View style={styles.voiceBannerIcon}>
+              <Mic size={19} color="#ffffff" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.voiceBannerTitle}>{t.voiceEntryBtn}</Text>
+              <Text style={styles.voiceBannerSub}>{t.voiceEntrySub}</Text>
+            </View>
+            <ArrowRight size={18} color={theme.colors.primary} />
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={styles.todayBannerBtn}
             onPress={() => {
@@ -1870,6 +1894,51 @@ const styles = StyleSheet.create({
   todayTxVillage: {
     fontSize: 10,
     color: '#64748b',
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  tabletVoiceBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1.5,
+    borderColor: theme.colors.primary,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+  },
+  tabletVoiceBtnText: {
+    color: theme.colors.primary,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  voiceBannerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#f0fdf4',
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: theme.colors.primary,
+    padding: 14,
+  },
+  voiceBannerIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: theme.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceBannerTitle: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: theme.colors.primaryDark,
+  },
+  voiceBannerSub: {
+    fontSize: 11,
+    color: '#475569',
     fontWeight: '600',
     marginTop: 2,
   },

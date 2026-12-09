@@ -41,6 +41,7 @@ import {
   Droplet,
   DownloadCloud,
   Plus,
+  Mic,
 } from 'lucide-react-native';
 
 const SECURITY_QUESTIONS = [
@@ -76,6 +77,9 @@ export default function Settings() {
     linkCloudBackupAccount,
     resetCloudBackupPin,
     restoreCloudAccountByPhone,
+    geminiApiKey,
+    setGeminiApiKey,
+    openVoiceModal,
   } = useLedgerStore();
 
   const t = translations[language];
@@ -92,6 +96,8 @@ export default function Settings() {
   const [updateMsg, setUpdateMsg] = useState('');
   const [foundRelease, setFoundRelease] = useState<AppReleaseInfo | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [geminiInput, setGeminiInput] = useState(geminiApiKey || '');
+  const [geminiStatus, setGeminiStatus] = useState('');
 
   // Profile edit state
   const [editingProfile, setEditingProfile] = useState(false);
@@ -682,6 +688,52 @@ export default function Settings() {
     );
   };
 
+  const renderVoiceCard = () => (
+    <View style={styles.card}>
+      <View style={styles.sectionHeadingWrap}>
+        <Mic size={16} color={theme.colors.primary} />
+        <Text style={styles.sectionHeadingText}>{t.voiceAssistantCardTitle}</Text>
+      </View>
+      <Text style={styles.sinchaiDesc}>{t.voiceAssistantCardSub}</Text>
+
+      {geminiStatus ? (
+        <View style={styles.statusBanner}>
+          <Text style={styles.statusBannerText}>{geminiStatus}</Text>
+        </View>
+      ) : null}
+
+      <TouchableOpacity
+        style={[styles.syncBtn, { marginTop: 0, marginBottom: 12 }]}
+        onPress={() => openVoiceModal('aaj ramu kaa 100 bhugtan aaya')}
+      >
+        <Mic size={15} color={theme.colors.primary} />
+        <Text style={styles.syncBtnText}>{t.voiceEntryBtn}</Text>
+      </TouchableOpacity>
+
+      <Text style={styles.inputLabel}>{t.geminiKeyLabel}</Text>
+      <TextInput
+        value={geminiInput}
+        onChangeText={setGeminiInput}
+        placeholder={t.geminiKeyPlaceholder}
+        placeholderTextColor="#94a3b8"
+        autoCapitalize="none"
+        secureTextEntry
+        style={[styles.textInput, { marginTop: 6, marginBottom: 8 }]}
+      />
+      <TouchableOpacity
+        style={styles.saveRatesBtn}
+        onPress={async () => {
+          await setGeminiApiKey(geminiInput);
+          setGeminiStatus(t.geminiKeySavedMsg);
+          setTimeout(() => setGeminiStatus(''), 2500);
+        }}
+      >
+        <Check size={14} color="#ffffff" />
+        <Text style={styles.saveRatesText}>{t.save}</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   const renderUpdateCard = () => (
     <View style={styles.card}>
       <View style={styles.sectionHeadingWrap}>
@@ -858,6 +910,7 @@ export default function Settings() {
             </View>
             <View style={styles.tabletCol}>
               {renderBackupCard()}
+              {renderVoiceCard()}
               {renderOptionalPinCard()}
               {renderUpdateCard()}
             </View>
@@ -869,6 +922,7 @@ export default function Settings() {
             {renderRatesCard()}
             {renderSinchaiRatesCard()}
             {renderBackupCard()}
+            {renderVoiceCard()}
             {renderOptionalPinCard()}
             {renderUpdateCard()}
           </>

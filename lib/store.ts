@@ -432,9 +432,15 @@ interface LedgerState {
   lastBackupError: string | null;
   syncQueueLength: number;
   isInitialized: boolean;
+  voiceModalOpen: boolean;
+  voiceDraftText: string;
+  geminiApiKey: string;
 
   // Lifecycle & Profile Actions
   initialize: () => Promise<void>;
+  openVoiceModal: (prefillText?: string) => void;
+  closeVoiceModal: () => void;
+  setGeminiApiKey: (key: string) => Promise<void>;
   completeOnboarding: (params: {
     language: Language;
     rates: ServiceRateConfig[];
@@ -553,6 +559,26 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     lastBackupError: null,
     syncQueueLength: 0,
     isInitialized: false,
+    voiceModalOpen: false,
+    voiceDraftText: '',
+    geminiApiKey: '',
+
+    openVoiceModal: (prefillText) => {
+      set({
+        voiceModalOpen: true,
+        voiceDraftText: prefillText !== undefined ? prefillText : '',
+      });
+    },
+
+    closeVoiceModal: () => {
+      set({ voiceModalOpen: false, voiceDraftText: '' });
+    },
+
+    setGeminiApiKey: async (key: string) => {
+      const clean = key.trim();
+      await localDB.saveSetting('geminiApiKey', clean);
+      set({ geminiApiKey: clean });
+    },
 
     initialize: async () => {
       if (get().isInitialized) return;
@@ -567,6 +593,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         const lastBackupAt = await localDB.getSetting('lastBackupAt');
         const storedAutoBackup = await localDB.getSetting('autoBackupEnabled');
         const autoBackupEnabled = storedAutoBackup === null ? true : Boolean(storedAutoBackup);
+        const geminiApiKey = (await localDB.getSetting('geminiApiKey')) || '';
         const queue = await localDB.getQueue();
 
         // If user already onboarded (or has local records) without a user session, auto-provision locally
@@ -637,6 +664,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
           villages,
           allocations,
           syncQueueLength: queue.length,
+          geminiApiKey,
           isInitialized: true,
         });
 
