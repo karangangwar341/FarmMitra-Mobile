@@ -56,7 +56,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (!isInitialized) return;
     if (!isOnboarded) {
-      router.replace('/(onboarding)');
+      router.replace('/onboarding');
     }
   }, [isInitialized, isOnboarded]);
 

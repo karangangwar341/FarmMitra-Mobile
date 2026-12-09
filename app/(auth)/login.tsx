@@ -15,7 +15,7 @@ export default function LoginRedirect() {
   useEffect(() => {
     if (!isInitialized) return;
     if (!isOnboarded) {
-      router.replace('/(onboarding)');
+      router.replace('/onboarding');
     } else {
       router.replace('/(tabs)');
     }

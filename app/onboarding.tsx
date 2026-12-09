@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -11,10 +11,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { useLedgerStore, ServiceRateConfig } from '../../lib/store';
-import { translations } from '../../lib/translations';
-import { theme } from '../../lib/theme';
-import { useResponsiveLayout } from '../../lib/responsive';
+import { useLedgerStore, ServiceRateConfig } from '../lib/store';
+import { translations } from '../lib/translations';
+import { theme } from '../lib/theme';
+import { useResponsiveLayout } from '../lib/responsive';
 import {
   Droplet,
   Wrench,
@@ -44,6 +44,8 @@ export default function Onboarding() {
     activeRates,
     completeOnboarding,
     restoreCloudAccountByPhone,
+    isOnboarded,
+    isInitialized,
   } = useLedgerStore();
 
   const [step, setStep] = useState(1);
@@ -60,6 +62,12 @@ export default function Onboarding() {
   const [restoreError, setRestoreError] = useState('');
 
   const t = translations[language];
+
+  useEffect(() => {
+    if (isInitialized && isOnboarded) {
+      router.replace('/(tabs)');
+    }
+  }, [isInitialized, isOnboarded]);
 
   const handleLanguageSelect = async (lang: 'english' | 'hindi' | 'hinglish') => {
     await setLanguage(lang);
@@ -124,7 +132,7 @@ export default function Onboarding() {
       >
         <View style={[styles.shell, isTablet && styles.shellTablet]}>
           <View style={styles.header}>
-            <Text style={styles.brandTitle}>🌾 FarmMitra</Text>
+            <Text style={styles.brandTitle}>ðŸŒ¾ FarmMitra</Text>
             <Text style={styles.brandSubtitle}>{t.onboardingSub}</Text>
             <View style={styles.stepIndicatorRow}>
               {[1, 2, 3].map((s) => (
@@ -139,7 +147,7 @@ export default function Onboarding() {
           <View style={styles.content}>
             {step === 1 && (
               <View style={styles.stepContainer}>
-                <Text style={styles.stepTitle}>Select Language / भाषा चुनें</Text>
+                <Text style={styles.stepTitle}>Select Language / à¤­à¤¾à¤·à¤¾ à¤šà¥à¤¨à¥‡à¤‚</Text>
 
                 <View style={isTablet ? styles.tabletGrid : undefined}>
                   <TouchableOpacity
@@ -162,8 +170,8 @@ export default function Onboarding() {
                     ]}
                     onPress={() => handleLanguageSelect('hindi')}
                   >
-                    <Text style={styles.langName}>हिन्दी (Hindi)</Text>
-                    <Text style={styles.langSample}>"नई एंट्री जोड़ें", "पैसे मिले"</Text>
+                    <Text style={styles.langName}>à¤¹à¤¿à¤¨à¥à¤¦à¥€ (Hindi)</Text>
+                    <Text style={styles.langSample}>"à¤¨à¤ˆ à¤à¤‚à¤Ÿà¥à¤°à¥€ à¤œà¥‹à¥œà¥‡à¤‚", "à¤ªà¥ˆà¤¸à¥‡ à¤®à¤¿à¤²à¥‡"</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -265,7 +273,7 @@ export default function Onboarding() {
                               >
                                 <Text style={styles.qtyText}>-</Text>
                               </TouchableOpacity>
-                              <Text style={styles.rateVal}>₹{item.rate}</Text>
+                              <Text style={styles.rateVal}>â‚¹{item.rate}</Text>
                               <TouchableOpacity
                                 style={styles.qtyBtn}
                                 onPress={() => handleRateChange(item.name, 50)}
@@ -280,14 +288,14 @@ export default function Onboarding() {
 
                   <View style={[styles.profileBox, isTablet && { flex: 0.9 }]}>
                     <Text style={styles.profileBoxTitle}>
-                      {language === 'hindi' ? 'खाता विवरण (वैकल्पिक)' : 'Ledger Details (Optional)'}
+                      {language === 'hindi' ? 'à¤–à¤¾à¤¤à¤¾ à¤µà¤¿à¤µà¤°à¤£ (à¤µà¥ˆà¤•à¤²à¥à¤ªà¤¿à¤•)' : 'Ledger Details (Optional)'}
                     </Text>
                     <TextInput
                       value={businessName}
                       onChangeText={setBusinessName}
                       placeholder={
                         language === 'hindi'
-                          ? 'व्यवसाय का नाम (जैसे: रामू कृषि सेवा)'
+                          ? 'à¤µà¥à¤¯à¤µà¤¸à¤¾à¤¯ à¤•à¤¾ à¤¨à¤¾à¤® (à¤œà¥ˆà¤¸à¥‡: à¤°à¤¾à¤®à¥‚ à¤•à¥ƒà¤·à¤¿ à¤¸à¥‡à¤µà¤¾)'
                           : 'Business Name (e.g. Ramu Agri Services)'
                       }
                       style={styles.input}
@@ -296,7 +304,7 @@ export default function Onboarding() {
                       value={operatorName}
                       onChangeText={setOperatorName}
                       placeholder={
-                        language === 'hindi' ? 'आपका नाम (वैकल्पिक)' : 'Your Name (Optional)'
+                        language === 'hindi' ? 'à¤†à¤ªà¤•à¤¾ à¤¨à¤¾à¤® (à¤µà¥ˆà¤•à¤²à¥à¤ªà¤¿à¤•)' : 'Your Name (Optional)'
                       }
                       style={styles.input}
                     />
@@ -333,7 +341,7 @@ export default function Onboarding() {
               </View>
             ) : (
               <Text style={styles.footerInfo}>
-                🛡️ Offline-First • Saved on Phone/Tablet • No Login Required
+                ðŸ›¡ï¸ Offline-First â€¢ Saved on Phone/Tablet â€¢ No Login Required
               </Text>
             )}
           </View>
@@ -729,3 +737,4 @@ const styles = StyleSheet.create({
     color: '#dc2626',
   },
 });
+

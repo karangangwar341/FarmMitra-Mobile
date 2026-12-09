@@ -74,6 +74,8 @@ const STORAGE_KEYS = {
   syncQueue: 'farmmitra_syncQueue',
 };
 
+let settingsWriteChain: Promise<void> = Promise.resolve();
+
 async function getJSON<T>(key: string, defaultValue: T): Promise<T> {
   try {
     const val = await AsyncStorage.getItem(key);
@@ -224,11 +226,14 @@ export const localDB = {
     await saveJSON(STORAGE_KEYS.allocations, updated);
   },
 
-  // Settings Methods
+  // Settings Methods (serialized so concurrent writes never clobber other keys)
   async saveSetting(key: string, value: any) {
-    const settings = await getJSON<Record<string, any>>(STORAGE_KEYS.settings, {});
-    settings[key] = value;
-    await saveJSON(STORAGE_KEYS.settings, settings);
+    settingsWriteChain = settingsWriteChain.then(async () => {
+      const settings = await getJSON<Record<string, any>>(STORAGE_KEYS.settings, {});
+      settings[key] = value;
+      await saveJSON(STORAGE_KEYS.settings, settings);
+    });
+    return settingsWriteChain;
   },
 
   async getSetting(key: string) {
