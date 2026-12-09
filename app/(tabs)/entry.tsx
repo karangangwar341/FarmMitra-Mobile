@@ -12,10 +12,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   useLedgerStore,
-  BUILTIN_IRRIGATION_TYPES,
   BUILTIN_CROP_KEYS,
   resolveSinchaiRate,
 } from '../../lib/store';
+import {
+  formatLocalizedDate,
+  localizeDisplayText,
+  localizeStoredTerm,
+} from '../../lib/localize';
 import { translations } from '../../lib/translations';
 import { theme } from '../../lib/theme';
 import { useResponsiveLayout } from '../../lib/responsive';
@@ -62,7 +66,6 @@ export default function AddServiceEntryPage() {
   const [selectedFarmerId, setSelectedFarmerId] = useState(paramFarmerId || '');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedService, setSelectedService] = useState('');
-  const [selectedIrrigationType, setSelectedIrrigationType] = useState('default');
   const [selectedCrop, setSelectedCrop] = useState('wheat');
   const [area, setArea] = useState(1);
   const [customRate, setCustomRate] = useState<number | null>(null);
@@ -85,24 +88,6 @@ export default function AddServiceEntryPage() {
     }
   }, [activeRates, selectedService]);
 
-  const irrigationOptions = useMemo(() => {
-    const builtIn = BUILTIN_IRRIGATION_TYPES.map((k) => ({
-      key: k,
-      label: (t[k as keyof typeof t] as string) || k,
-      rate: sinchaiRates.byIrrigationType[k],
-    }));
-    const custom = (sinchaiRates.customIrrigationTypes || []).map((c) => ({
-      key: c.key,
-      label: c.label,
-      rate: sinchaiRates.byIrrigationType[c.key],
-    }));
-    return [
-      { key: 'default', label: t.sinchaiDefault, rate: null as number | null },
-      ...builtIn,
-      ...custom,
-    ];
-  }, [sinchaiRates, t]);
-
   const cropOptions = useMemo(() => {
     const builtIn = BUILTIN_CROP_KEYS.map((k) => {
       const meta = BUILTIN_CROPS.find((c) => c.key === k);
@@ -116,11 +101,11 @@ export default function AddServiceEntryPage() {
     const custom = (sinchaiRates.customCrops || []).map((c) => ({
       key: c.key,
       emoji: '🌱',
-      label: c.label,
+      label: localizeDisplayText(c.label, language),
       rate: sinchaiRates.byCrop[c.key],
     }));
     return [...builtIn, ...custom];
-  }, [sinchaiRates, t]);
+  }, [sinchaiRates, t, language]);
 
   const selectedFarmer = useMemo(
     () => farmers.find((f) => f.id === selectedFarmerId),
@@ -132,14 +117,15 @@ export default function AddServiceEntryPage() {
       farmers.filter(
         (f) =>
           f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          (f.villageName || '').toLowerCase().includes(searchQuery.toLowerCase())
+          localizeDisplayText(f.name, language).toLowerCase().includes(searchQuery.toLowerCase()) ||
+          (f.villageName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+          localizeDisplayText(f.villageName, language).toLowerCase().includes(searchQuery.toLowerCase())
       ),
-    [farmers, searchQuery]
+    [farmers, searchQuery, language]
   );
 
   const resolvedRate = resolveSinchaiRate(
     selectedService,
-    selectedIrrigationType,
     selectedCrop,
     activeRates,
     sinchaiRates
@@ -153,12 +139,9 @@ export default function AddServiceEntryPage() {
   const selectedServiceInfo =
     SERVICES.find((s) => s.key === selectedService) || SERVICES[0];
   const selectedServiceLabel =
-    (t[selectedService as keyof typeof t] as string) || selectedService;
+    localizeStoredTerm(selectedService, language) || selectedService;
   const selectedCropInfo = cropOptions.find((c) => c.key === selectedCrop) || cropOptions[0];
   const selectedCropLabel = selectedCropInfo?.label || selectedCrop;
-  const selectedIrrigationInfo = irrigationOptions.find(
-    (item) => item.key === selectedIrrigationType
-  );
 
   const handleAreaChange = (delta: number) =>
     setArea((prev) => Math.max(0.5, Number((prev + delta).toFixed(1))));
@@ -188,8 +171,8 @@ export default function AddServiceEntryPage() {
         const amt = Number(manualAmount);
         await addEntry(
           selectedFarmerId,
-          t.remarkModeLabel,
-          t.other,
+          'remark',
+          'other',
           1,
           amt,
           entryDate.toISOString(),
@@ -197,19 +180,17 @@ export default function AddServiceEntryPage() {
           amt
         );
       } else {
-        const typeNote =
-          selectedService === 'water' && selectedIrrigationType !== 'default'
-            ? `${selectedIrrigationInfo?.label || selectedIrrigationType}`
-            : '';
-        const finalNotes = [typeNote, notes.trim()].filter(Boolean).join(' • ');
+        const cropToSave = cropOptions.find((c) => c.key === selectedCrop)?.key.startsWith('custom_')
+          ? cropOptions.find((c) => c.key === selectedCrop)!.label
+          : selectedCrop;
         await addEntry(
           selectedFarmerId,
           selectedService,
-          selectedCrop,
+          cropToSave,
           area,
           rate,
           entryDate.toISOString(),
-          finalNotes || undefined
+          notes.trim() || undefined
         );
       }
       if (isSplitView) {
@@ -390,32 +371,6 @@ export default function AddServiceEntryPage() {
                 </View>
               )}
 
-              {entryMode === 'service' && selectedService === 'water' && (
-                <View style={styles.card}>
-                  <Text style={styles.label}>{t.irrigationTypeLabel}</Text>
-                  <View style={styles.tabletGridWrap}>
-                    {irrigationOptions.map((opt) => {
-                      const isActive = selectedIrrigationType === opt.key;
-                      return (
-                        <TouchableOpacity
-                          key={opt.key}
-                          onPress={() => {
-                            setSelectedIrrigationType(opt.key);
-                            setCustomRate(null);
-                          }}
-                          style={[styles.tabletCropTile, isActive && styles.cropChipActive]}
-                        >
-                          <Text style={[styles.cropLabel, isActive && styles.cropLabelActive]}>
-                            💧 {opt.label}
-                            {opt.rate ? ` (₹${opt.rate})` : ''}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-
               {entryMode === 'service' && (
                 <View style={styles.card}>
                   <Text style={styles.label}>3. {t.whichCrop}</Text>
@@ -536,13 +491,13 @@ export default function AddServiceEntryPage() {
 
                   <View style={styles.valWrap}>
                     <Text style={styles.dateValText}>
-                      {entryDate.toLocaleDateString('en-IN', {
+                      {formatLocalizedDate(entryDate, language, {
                         day: 'numeric',
                         month: 'short',
                       })}
                     </Text>
                     <Text style={styles.dateSubText}>
-                      {entryDate.toLocaleDateString('en-IN', {
+                      {formatLocalizedDate(entryDate, language, {
                         weekday: 'long',
                         year: 'numeric',
                       })}
@@ -573,7 +528,7 @@ export default function AddServiceEntryPage() {
                 <View style={styles.receiptRow}>
                   <Text style={styles.receiptKey}>{t.farmerLabel}</Text>
                   <Text style={styles.receiptVal}>
-                    {selectedFarmer?.name || t.notSelectedYet}
+                    {selectedFarmer ? localizeDisplayText(selectedFarmer.name, language) : t.notSelectedYet}
                   </Text>
                 </View>
                 {entryMode === 'service' ? (
@@ -762,33 +717,6 @@ export default function AddServiceEntryPage() {
           </View>
         ) : null}
 
-        {selectedFarmer && entryMode === 'service' && selectedService === 'water' ? (
-          <View style={styles.serviceSection}>
-            <Text style={styles.label}>{t.irrigationTypeLabel}</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.serviceRow}>
-              {irrigationOptions.map((opt) => {
-                const isActive = selectedIrrigationType === opt.key;
-                return (
-                  <TouchableOpacity
-                    key={opt.key}
-                    onPress={() => {
-                      setSelectedIrrigationType(opt.key);
-                      setCustomRate(null);
-                    }}
-                    style={[styles.cropChip, isActive && styles.cropChipActive]}
-                  >
-                    <Text style={styles.cropEmoji}>💧</Text>
-                    <Text style={[styles.cropLabel, isActive && styles.cropLabelActive]}>
-                      {opt.label}
-                      {opt.rate ? ` ₹${opt.rate}` : ''}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </View>
-        ) : null}
-
         {selectedFarmer && entryMode === 'service' ? (
           <View style={styles.serviceSection}>
             <Text style={styles.label}>{t.whichCrop}</Text>
@@ -827,10 +755,10 @@ export default function AddServiceEntryPage() {
 
               <View style={styles.valWrap}>
                 <Text style={styles.dateValText}>
-                  {entryDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                  {formatLocalizedDate(entryDate, language, { day: 'numeric', month: 'short' })}
                 </Text>
                 <Text style={styles.dateSubText}>
-                  {entryDate.toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric' })}
+                  {formatLocalizedDate(entryDate, language, { weekday: 'long', year: 'numeric' })}
                 </Text>
               </View>
 

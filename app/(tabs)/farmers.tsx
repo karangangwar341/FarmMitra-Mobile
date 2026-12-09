@@ -23,6 +23,7 @@ import {
   normalizeIndianPhone,
   SimpleContact,
 } from '../../lib/contacts';
+import { localizeDisplayText, romanToDevanagari } from '../../lib/localize';
 import {
   Plus,
   Search,
@@ -153,16 +154,23 @@ export default function FarmersList() {
     () =>
       farmersWithBalances
         .filter((f) => {
+          const q = searchQuery.toLowerCase();
+          const dispName = localizeDisplayText(f.name, language).toLowerCase();
+          const dispVillage = f.villageName
+            ? localizeDisplayText(f.villageName, language).toLowerCase()
+            : '';
           const matchesSearch =
-            f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            f.name.toLowerCase().includes(q) ||
+            dispName.includes(q) ||
             (f.phone && f.phone.includes(searchQuery)) ||
-            (f.villageName && f.villageName.toLowerCase().includes(searchQuery.toLowerCase()));
+            (f.villageName && f.villageName.toLowerCase().includes(q)) ||
+            dispVillage.includes(q);
           const matchesVillage =
             selectedVillageFilter === 'ALL' || f.villageName === selectedVillageFilter;
           return matchesSearch && matchesVillage;
         })
         .sort((a, b) => b.balance - a.balance),
-    [farmersWithBalances, searchQuery, selectedVillageFilter]
+    [farmersWithBalances, searchQuery, selectedVillageFilter, language]
   );
 
   const effectiveSelectedId = useMemo(() => {
@@ -360,6 +368,11 @@ export default function FarmersList() {
           placeholderTextColor="#94a3b8"
           style={styles.input}
         />
+        {language === 'hindi' && /[a-zA-Z]/.test(newName) ? (
+          <Text style={styles.hindiPreviewText}>
+            {t.savedHindiPreview}: {romanToDevanagari(newName)} ({t.autoHindiSavedNote})
+          </Text>
+        ) : null}
         {renderContactSuggestionsBox('name')}
       </View>
 
@@ -373,6 +386,11 @@ export default function FarmersList() {
           placeholderTextColor="#94a3b8"
           style={styles.input}
         />
+        {language === 'hindi' && /[a-zA-Z]/.test(newVillage) ? (
+          <Text style={styles.hindiPreviewText}>
+            {t.savedHindiPreview}: {romanToDevanagari(newVillage)} ({t.autoHindiSavedNote})
+          </Text>
+        ) : null}
         {activeVillages.length > 0 ? (
           <View style={styles.villagesRow}>
             <Text style={styles.recentLabel}>{t.recentVillages}:</Text>
@@ -460,18 +478,22 @@ export default function FarmersList() {
       >
         <View style={styles.farmerLeft}>
           <View style={[styles.avatar, isSelected && styles.avatarSelected]}>
-            <Text style={styles.avatarText}>{farmer.name.charAt(0)}</Text>
+            <Text style={styles.avatarText}>
+              {localizeDisplayText(farmer.name, language).charAt(0)}
+            </Text>
           </View>
 
           <View style={styles.farmerInfo}>
             <Text style={styles.farmerName} numberOfLines={1}>
-              {farmer.name}
+              {localizeDisplayText(farmer.name, language)}
             </Text>
             <View style={styles.farmerMetaRow}>
               <View style={styles.metaLabelWrap}>
                 <MapPin size={10} color="#94a3b8" />
                 <Text style={styles.metaLabel}>
-                  {farmer.villageName || t.unknownVillage}
+                  {farmer.villageName
+                    ? localizeDisplayText(farmer.villageName, language)
+                    : t.unknownVillage}
                 </Text>
               </View>
               {farmer.phone ? (
@@ -1295,5 +1317,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 8,
+  },
+  hindiPreviewText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: theme.colors.primary,
+    marginTop: 4,
   },
 });

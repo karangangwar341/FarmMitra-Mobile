@@ -16,12 +16,12 @@ import {
   useLedgerStore,
   ServiceRateConfig,
   SinchaiRateSettings,
-  BUILTIN_IRRIGATION_TYPES,
   BUILTIN_CROP_KEYS,
 } from '../../lib/store';
 import { translations, Language } from '../../lib/translations';
 import { theme } from '../../lib/theme';
 import { useResponsiveLayout } from '../../lib/responsive';
+import { alignInputForSave, localizeDisplayText } from '../../lib/localize';
 import UpdateModal from '../../components/UpdateModal';
 import { AppReleaseInfo, checkForGithubUpdate, getInstalledVersion } from '../../lib/updater';
 import {
@@ -83,9 +83,6 @@ export default function Settings() {
   const [rates, setRates] = useState<ServiceRateConfig[]>(activeRates);
   const [localSinchai, setLocalSinchai] = useState<SinchaiRateSettings>(sinchaiRates);
   const [sinchaiSaveStatus, setSinchaiSaveStatus] = useState('');
-  const [showAddTypeForm, setShowAddTypeForm] = useState(false);
-  const [newTypeName, setNewTypeName] = useState('');
-  const [newTypeRate, setNewTypeRate] = useState('');
   const [showAddCropForm, setShowAddCropForm] = useState(false);
   const [newCropName, setNewCropName] = useState('');
   const [newCropRate, setNewCropRate] = useState('');
@@ -142,65 +139,46 @@ export default function Settings() {
 
   const defaultWaterRate = rates.find((r) => r.name === 'water')?.rate ?? 100;
 
-  const adjustSinchaiOverride = (
-    bucket: 'byIrrigationType' | 'byCrop',
-    key: string,
-    delta: number
-  ) => {
+  const adjustSinchaiOverride = (key: string, delta: number) => {
     setLocalSinchai((prev) => {
-      const current = prev[bucket][key];
+      const current = prev.byCrop[key];
       const base = current ?? defaultWaterRate;
       return {
         ...prev,
-        [bucket]: {
-          ...prev[bucket],
+        byCrop: {
+          ...prev.byCrop,
           [key]: Math.max(10, base + delta),
         },
       };
     });
   };
 
-  const resetSinchaiOverride = (bucket: 'byIrrigationType' | 'byCrop', key: string) => {
+  const resetSinchaiOverride = (key: string) => {
     setLocalSinchai((prev) => ({
       ...prev,
-      [bucket]: {
-        ...prev[bucket],
+      byCrop: {
+        ...prev.byCrop,
         [key]: null,
       },
     }));
   };
 
-  const handleAddCustomSinchaiItem = (kind: 'type' | 'crop') => {
-    const label = (kind === 'type' ? newTypeName : newCropName).trim();
-    const rawRate = parseFloat(kind === 'type' ? newTypeRate : newCropRate);
+  const handleAddCustomCrop = () => {
+    const label = alignInputForSave(newCropName, language);
+    const rawRate = parseFloat(newCropRate);
     if (!label) return;
-    const key = `custom_${kind}_${Date.now()}`;
+    const key = `custom_crop_${Date.now()}`;
     const rateVal = !Number.isNaN(rawRate) && rawRate > 0 ? rawRate : null;
 
-    setLocalSinchai((prev) => {
-      if (kind === 'type') {
-        return {
-          ...prev,
-          customIrrigationTypes: [...prev.customIrrigationTypes, { key, label }],
-          byIrrigationType: { ...prev.byIrrigationType, [key]: rateVal },
-        };
-      }
-      return {
-        ...prev,
-        customCrops: [...prev.customCrops, { key, label }],
-        byCrop: { ...prev.byCrop, [key]: rateVal },
-      };
-    });
+    setLocalSinchai((prev) => ({
+      ...prev,
+      customCrops: [...prev.customCrops, { key, label }],
+      byCrop: { ...prev.byCrop, [key]: rateVal },
+    }));
 
-    if (kind === 'type') {
-      setNewTypeName('');
-      setNewTypeRate('');
-      setShowAddTypeForm(false);
-    } else {
-      setNewCropName('');
-      setNewCropRate('');
-      setShowAddCropForm(false);
-    }
+    setNewCropName('');
+    setNewCropRate('');
+    setShowAddCropForm(false);
   };
 
   const handleSaveSinchaiRates = async () => {
@@ -527,15 +505,19 @@ export default function Settings() {
         <View style={styles.profileRow}>
           <View style={styles.profileAvatar}>
             <Text style={styles.profileAvatarText}>
-              {currentUser?.name ? currentUser.name.charAt(0).toUpperCase() : 'M'}
+              {currentUser?.name
+                ? localizeDisplayText(currentUser.name, language).charAt(0).toUpperCase()
+                : 'M'}
             </Text>
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.profileName}>
-              {currentUser?.businessName || t.myKhataTitle}
+              {currentUser?.businessName
+                ? localizeDisplayText(currentUser.businessName, language)
+                : t.myKhataTitle}
             </Text>
             <Text style={styles.profileSub}>
-              {currentUser?.name || 'Mitra'}
+              {currentUser?.name ? localizeDisplayText(currentUser.name, language) : 'Mitra'}
               {currentUser?.phone ? ` • 📞 ${currentUser.phone}` : ` • ${t.offlineAccountLabel}`}
             </Text>
           </View>
@@ -592,63 +574,16 @@ export default function Settings() {
   );
 
   const renderSinchaiRatesCard = () => {
-    const irrigationItems = [
-      ...BUILTIN_IRRIGATION_TYPES.map((k) => ({
-        key: k,
-        label: (t[k as keyof typeof t] as string) || k,
-      })),
-      ...(localSinchai.customIrrigationTypes || []),
-    ];
     const cropItems = [
       ...BUILTIN_CROP_KEYS.map((k) => ({
         key: k,
         label: (t[k as keyof typeof t] as string) || k,
       })),
-      ...(localSinchai.customCrops || []),
+      ...(localSinchai.customCrops || []).map((c) => ({
+        key: c.key,
+        label: localizeDisplayText(c.label, language),
+      })),
     ];
-
-    const renderOverrideList = (
-      bucket: 'byIrrigationType' | 'byCrop',
-      items: { key: string; label: string }[]
-    ) =>
-      items.map((item) => {
-        const val = localSinchai[bucket][item.key];
-        const isDefault = val === null || val === undefined;
-        const displayRate = isDefault ? defaultWaterRate : val;
-        return (
-          <View key={item.key} style={styles.sinchaiRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.sinchaiLabel}>{item.label}</Text>
-              <Text style={styles.sinchaiSubTag}>
-                {isDefault ? `${t.defaultRateTag} (₹${defaultWaterRate})` : `₹${displayRate}`}
-              </Text>
-            </View>
-            <View style={styles.rateActions}>
-              {!isDefault && (
-                <TouchableOpacity
-                  style={styles.resetChip}
-                  onPress={() => resetSinchaiOverride(bucket, item.key)}
-                >
-                  <Text style={styles.resetChipText}>{t.useDefaultBtn}</Text>
-                </TouchableOpacity>
-              )}
-              <TouchableOpacity
-                style={styles.miniQtyBtn}
-                onPress={() => adjustSinchaiOverride(bucket, item.key, -25)}
-              >
-                <Text style={styles.miniQtyText}>-</Text>
-              </TouchableOpacity>
-              <Text style={styles.sinchaiValText}>₹{displayRate}</Text>
-              <TouchableOpacity
-                style={styles.miniQtyBtn}
-                onPress={() => adjustSinchaiOverride(bucket, item.key, 25)}
-              >
-                <Text style={styles.miniQtyText}>+</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        );
-      });
 
     return (
       <View style={styles.card}>
@@ -664,45 +599,46 @@ export default function Settings() {
           </View>
         ) : null}
 
-        <Text style={styles.subGroupHeading}>{t.irrigationTypeLabel}</Text>
-        <View style={styles.sinchaiList}>{renderOverrideList('byIrrigationType', irrigationItems)}</View>
-
-        {showAddTypeForm ? (
-          <View style={styles.inlineAddRow}>
-            <TextInput
-              value={newTypeName}
-              onChangeText={setNewTypeName}
-              placeholder={t.customNamePlaceholder}
-              placeholderTextColor="#94a3b8"
-              style={[styles.textInput, { flex: 1 }]}
-            />
-            <TextInput
-              value={newTypeRate}
-              onChangeText={(v) => setNewTypeRate(v.replace(/\D/g, ''))}
-              placeholder={t.customRatePlaceholder}
-              placeholderTextColor="#94a3b8"
-              keyboardType="numeric"
-              style={[styles.textInput, { width: 82 }]}
-            />
-            <TouchableOpacity
-              style={styles.inlineAddConfirm}
-              onPress={() => handleAddCustomSinchaiItem('type')}
-            >
-              <Check size={16} color="#ffffff" />
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <TouchableOpacity
-            style={styles.addCustomLinkBtn}
-            onPress={() => setShowAddTypeForm(true)}
-          >
-            <Plus size={14} color={theme.colors.primary} />
-            <Text style={styles.addCustomLinkText}>{t.addCustomType}</Text>
-          </TouchableOpacity>
-        )}
-
-        <Text style={[styles.subGroupHeading, { marginTop: 14 }]}>{t.cropRateLabel}</Text>
-        <View style={styles.sinchaiList}>{renderOverrideList('byCrop', cropItems)}</View>
+        <View style={styles.sinchaiList}>
+          {cropItems.map((item) => {
+            const val = localSinchai.byCrop[item.key];
+            const isDefault = val === null || val === undefined;
+            const displayRate = isDefault ? defaultWaterRate : val;
+            return (
+              <View key={item.key} style={styles.sinchaiRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sinchaiLabel}>{item.label}</Text>
+                  <Text style={styles.sinchaiSubTag}>
+                    {isDefault ? `${t.defaultRateTag} (₹${defaultWaterRate})` : `₹${displayRate}`}
+                  </Text>
+                </View>
+                <View style={styles.rateActions}>
+                  {!isDefault && (
+                    <TouchableOpacity
+                      style={styles.resetChip}
+                      onPress={() => resetSinchaiOverride(item.key)}
+                    >
+                      <Text style={styles.resetChipText}>{t.useDefaultBtn}</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity
+                    style={styles.miniQtyBtn}
+                    onPress={() => adjustSinchaiOverride(item.key, -25)}
+                  >
+                    <Text style={styles.miniQtyText}>-</Text>
+                  </TouchableOpacity>
+                  <Text style={styles.sinchaiValText}>₹{displayRate}</Text>
+                  <TouchableOpacity
+                    style={styles.miniQtyBtn}
+                    onPress={() => adjustSinchaiOverride(item.key, 25)}
+                  >
+                    <Text style={styles.miniQtyText}>+</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          })}
+        </View>
 
         {showAddCropForm ? (
           <View style={styles.inlineAddRow}>
@@ -723,7 +659,7 @@ export default function Settings() {
             />
             <TouchableOpacity
               style={styles.inlineAddConfirm}
-              onPress={() => handleAddCustomSinchaiItem('crop')}
+              onPress={handleAddCustomCrop}
             >
               <Check size={16} color="#ffffff" />
             </TouchableOpacity>

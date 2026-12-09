@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -6,6 +6,7 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
+  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -14,8 +15,14 @@ import { translations } from '../../lib/translations';
 import { theme } from '../../lib/theme';
 import { useResponsiveLayout } from '../../lib/responsive';
 import {
+  formatLocalizedDate,
+  localizeDisplayText,
+  localizeStoredTerm,
+} from '../../lib/localize';
+import {
   ArrowRight,
   BookOpen,
+  Calendar,
   CheckCircle2,
   CloudLightning,
   CloudOff,
@@ -29,6 +36,7 @@ import {
   Users,
   Wallet,
   HardDrive,
+  X,
 } from 'lucide-react-native';
 
 export default function Dashboard() {
@@ -52,6 +60,8 @@ export default function Dashboard() {
   } = useLedgerStore();
 
   const t = translations[language];
+  const [showTodayModal, setShowTodayModal] = useState(false);
+  const [todayFilter, setTodayFilter] = useState<'ALL' | 'ENTRY' | 'PAYMENT'>('ALL');
 
   useEffect(() => {
     if (!isInitialized) return;
@@ -112,14 +122,14 @@ export default function Dashboard() {
   const villageBreakdown = useMemo(() => {
     const map = new Map<string, number>();
     for (const f of farmersWithPending) {
-      const vName = f.villageName || t.unknownVillage;
+      const vName = f.villageName ? localizeDisplayText(f.villageName, language) : t.unknownVillage;
       map.set(vName, (map.get(vName) || 0) + f.pending);
     }
     return Array.from(map.entries())
       .map(([name, pending]) => ({ name, pending }))
       .sort((a, b) => b.pending - a.pending)
       .slice(0, 5);
-  }, [farmersWithPending, t]);
+  }, [farmersWithPending, t, language]);
 
   const recentActivity = useMemo(() => {
     const all = [
@@ -127,8 +137,11 @@ export default function Dashboard() {
         id: e.id,
         type: 'ENTRY' as const,
         farmerId: e.farmerId,
-        farmerName: e.farmerName || farmers.find((f) => f.id === e.farmerId)?.name || 'Kisan',
-        title: t[e.serviceName as keyof typeof t] || e.serviceName,
+        farmerName: localizeDisplayText(
+          e.farmerName || farmers.find((f) => f.id === e.farmerId)?.name || 'Kisan',
+          language
+        ),
+        title: localizeStoredTerm(e.serviceName, language),
         amount: e.totalAmount,
         date: e.date,
       })),
@@ -136,8 +149,11 @@ export default function Dashboard() {
         id: p.id,
         type: 'PAYMENT' as const,
         farmerId: p.farmerId,
-        farmerName: p.farmerName || farmers.find((f) => f.id === p.farmerId)?.name || 'Kisan',
-        title: t[p.method?.toLowerCase() as keyof typeof t] || p.method,
+        farmerName: localizeDisplayText(
+          p.farmerName || farmers.find((f) => f.id === p.farmerId)?.name || 'Kisan',
+          language
+        ),
+        title: localizeStoredTerm(p.method, language),
         amount: p.amount,
         date: p.date,
       })),
@@ -145,7 +161,51 @@ export default function Dashboard() {
     return all
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
       .slice(0, 6);
-  }, [entries, payments, farmers, t]);
+  }, [entries, payments, farmers, language]);
+
+  const todayTransactions = useMemo(() => {
+    const all = [
+      ...todayEntries.map((e) => {
+        const farmerObj = farmers.find((f) => f.id === e.farmerId);
+        return {
+          id: e.id,
+          type: 'ENTRY' as const,
+          farmerId: e.farmerId,
+          farmerName: localizeDisplayText(e.farmerName || farmerObj?.name || 'Kisan', language),
+          villageName: farmerObj?.villageName
+            ? localizeDisplayText(farmerObj.villageName, language)
+            : t.unknownVillage,
+          title: localizeStoredTerm(e.serviceName, language),
+          subTitle: `${localizeStoredTerm(e.cropName, language)} • ${e.area} ${t.bighaUnit}`,
+          notes: e.notes ? localizeDisplayText(e.notes, language) : '',
+          amount: e.totalAmount,
+          date: e.date,
+        };
+      }),
+      ...todayPayments.map((p) => {
+        const farmerObj = farmers.find((f) => f.id === p.farmerId);
+        return {
+          id: p.id,
+          type: 'PAYMENT' as const,
+          farmerId: p.farmerId,
+          farmerName: localizeDisplayText(p.farmerName || farmerObj?.name || 'Kisan', language),
+          villageName: farmerObj?.villageName
+            ? localizeDisplayText(farmerObj.villageName, language)
+            : t.unknownVillage,
+          title: t.receivePayment,
+          subTitle: localizeStoredTerm(p.method, language),
+          notes: p.notes ? localizeDisplayText(p.notes, language) : '',
+          amount: p.amount,
+          date: p.date,
+        };
+      }),
+    ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+    if (todayFilter === 'ALL') return all;
+    return all.filter((item) => item.type === todayFilter);
+  }, [todayEntries, todayPayments, farmers, language, t, todayFilter]);
+
+  const totalTodayCount = todayEntries.length + todayPayments.length;
 
   if (!isInitialized) {
     return (
@@ -156,7 +216,149 @@ export default function Dashboard() {
     );
   }
 
-  const businessTitle = currentUser?.businessName || t.myKhataTitle;
+  const businessTitle = currentUser?.businessName
+    ? localizeDisplayText(currentUser.businessName, language)
+    : t.myKhataTitle;
+
+  const renderTodayTransactionsModal = () => (
+    <Modal
+      visible={showTodayModal}
+      transparent
+      animationType={isSplitView ? 'fade' : 'slide'}
+      onRequestClose={() => setShowTodayModal(false)}
+    >
+      <View style={[styles.todayModalBg, isSplitView && styles.todayModalBgTablet]}>
+        <View style={[styles.todayModalSheet, isSplitView && styles.todayModalSheetTablet]}>
+          <View style={styles.todayModalHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.todayModalTitle}>{t.todayTransactionsTitle}</Text>
+              <Text style={styles.todayModalSub}>
+                {formatLocalizedDate(new Date(), language, {
+                  weekday: 'long',
+                  day: 'numeric',
+                  month: 'short',
+                })}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.todayModalClose}
+              onPress={() => setShowTodayModal(false)}
+            >
+              <X size={18} color="#475569" />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.todaySummaryStrip}>
+            <View style={[styles.todaySummaryBox, { backgroundColor: '#fff1f2', borderColor: '#fecdd3' }]}>
+              <Text style={styles.todaySummaryLabel}>{t.todayWork}</Text>
+              <Text style={[styles.todaySummaryVal, { color: theme.colors.danger }]}>
+                ₹{todayEntryAmt.toLocaleString('en-IN')}
+              </Text>
+              <Text style={styles.todaySummaryCount}>
+                {t.entriesCount.replace('{count}', todayEntries.length.toString())}
+              </Text>
+            </View>
+            <View style={[styles.todaySummaryBox, { backgroundColor: '#f0fdf4', borderColor: '#bbf7d0' }]}>
+              <Text style={styles.todaySummaryLabel}>{t.todayReceived}</Text>
+              <Text style={[styles.todaySummaryVal, { color: theme.colors.successDark }]}>
+                ₹{todayCollectionAmt.toLocaleString('en-IN')}
+              </Text>
+              <Text style={styles.todaySummaryCount}>
+                {t.paymentsCount.replace('{count}', todayPayments.length.toString())}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.todayFilterRow}>
+            {[
+              { key: 'ALL', label: `${t.allFilter} (${totalTodayCount})` },
+              { key: 'ENTRY', label: `${t.servicesFilter} (${todayEntries.length})` },
+              { key: 'PAYMENT', label: `${t.paymentsFilter} (${todayPayments.length})` },
+            ].map((tab) => {
+              const active = todayFilter === tab.key;
+              return (
+                <TouchableOpacity
+                  key={tab.key}
+                  style={[styles.todayFilterChip, active && styles.todayFilterChipActive]}
+                  onPress={() => setTodayFilter(tab.key as any)}
+                >
+                  <Text
+                    style={[
+                      styles.todayFilterText,
+                      active && styles.todayFilterTextActive,
+                    ]}
+                  >
+                    {tab.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
+            {todayTransactions.length === 0 ? (
+              <View style={styles.todayEmptyBox}>
+                <Text style={styles.noDataMuted}>{t.noTodayTx}</Text>
+              </View>
+            ) : (
+              todayTransactions.map((tx) => (
+                <TouchableOpacity
+                  key={`${tx.type}-${tx.id}`}
+                  style={styles.todayTxRow}
+                  onPress={() => {
+                    setShowTodayModal(false);
+                    if (isSplitView) {
+                      router.push({
+                        pathname: '/(tabs)/farmers',
+                        params: { selectedFarmerId: tx.farmerId },
+                      });
+                    } else {
+                      router.push(`/farmer/${tx.farmerId}`);
+                    }
+                  }}
+                >
+                  <View
+                    style={[
+                      styles.activityDot,
+                      {
+                        backgroundColor:
+                          tx.type === 'ENTRY' ? theme.colors.danger : theme.colors.success,
+                      },
+                    ]}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.activityFarmer}>{tx.farmerName}</Text>
+                    <Text style={styles.activityMeta}>
+                      {tx.title} • {tx.subTitle}
+                    </Text>
+                    {tx.notes ? (
+                      <Text style={styles.todayTxNote} numberOfLines={1}>
+                        "{tx.notes}"
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text
+                      style={[
+                        styles.activityAmt,
+                        {
+                          color:
+                            tx.type === 'ENTRY' ? theme.colors.danger : theme.colors.success,
+                        },
+                      ]}
+                    >
+                      {tx.type === 'ENTRY' ? '' : '+ '}₹{tx.amount.toLocaleString('en-IN')}
+                    </Text>
+                    <Text style={styles.todayTxVillage}>{tx.villageName}</Text>
+                  </View>
+                </TouchableOpacity>
+              ))
+            )}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
 
   // ── TABLET COMMAND CENTER ──
   if (isSplitView) {
@@ -231,7 +433,13 @@ export default function Dashboard() {
               </Text>
             </View>
 
-            <View style={[styles.kpiCard, { borderTopColor: '#0284c7' }]}>
+            <TouchableOpacity
+              style={[styles.kpiCard, { borderTopColor: '#0284c7' }]}
+              onPress={() => {
+                setTodayFilter('ENTRY');
+                setShowTodayModal(true);
+              }}
+            >
               <View style={styles.kpiTop}>
                 <Text style={styles.kpiLabel}>{t.todayWork}</Text>
                 <TrendingDown size={18} color="#0284c7" />
@@ -240,9 +448,15 @@ export default function Dashboard() {
               <Text style={styles.kpiSub}>
                 {t.entriesCount.replace('{count}', todayEntries.length.toString())}
               </Text>
-            </View>
+            </TouchableOpacity>
 
-            <View style={[styles.kpiCard, { borderTopColor: theme.colors.success }]}>
+            <TouchableOpacity
+              style={[styles.kpiCard, { borderTopColor: theme.colors.success }]}
+              onPress={() => {
+                setTodayFilter('PAYMENT');
+                setShowTodayModal(true);
+              }}
+            >
               <View style={styles.kpiTop}>
                 <Text style={styles.kpiLabel}>{t.todayReceived}</Text>
                 <TrendingUp size={18} color={theme.colors.success} />
@@ -253,7 +467,7 @@ export default function Dashboard() {
               <Text style={styles.kpiSub}>
                 {t.paymentsCount.replace('{count}', todayPayments.length.toString())}
               </Text>
-            </View>
+            </TouchableOpacity>
 
             <View style={[styles.kpiCard, { borderTopColor: theme.colors.primary }]}>
               <View style={styles.kpiTop}>
@@ -324,9 +538,14 @@ export default function Dashboard() {
                             <Text style={styles.avatarText}>{farmer.name.charAt(0)}</Text>
                           </View>
                           <View>
-                            <Text style={styles.debtorName}>{farmer.name}</Text>
+                            <Text style={styles.debtorName}>
+                              {localizeDisplayText(farmer.name, language)}
+                            </Text>
                             <Text style={styles.debtorVillage}>
-                              📍 {farmer.villageName || t.unknownVillage}
+                              📍{' '}
+                              {farmer.villageName
+                                ? localizeDisplayText(farmer.villageName, language)
+                                : t.unknownVillage}
                               {farmer.phone ? ` • 📞 ${farmer.phone}` : ''}
                             </Text>
                           </View>
@@ -353,6 +572,26 @@ export default function Dashboard() {
                   </View>
                 )}
               </View>
+
+              {/* Today's Transactions Banner Button */}
+              <TouchableOpacity
+                style={styles.todayBannerBtn}
+                onPress={() => {
+                  setTodayFilter('ALL');
+                  setShowTodayModal(true);
+                }}
+              >
+                <View style={styles.todayBannerIcon}>
+                  <Calendar size={18} color={theme.colors.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.todayBannerTitle}>
+                    {t.viewTodayTransactions.replace('{count}', totalTodayCount.toString())}
+                  </Text>
+                  <Text style={styles.todayBannerSub}>{t.todayTxSub}</Text>
+                </View>
+                <ArrowRight size={18} color={theme.colors.primary} />
+              </TouchableOpacity>
 
               {/* Recent Activity */}
               <View style={styles.panelCard}>
@@ -388,7 +627,7 @@ export default function Dashboard() {
                           <Text style={styles.activityFarmer}>{act.farmerName}</Text>
                           <Text style={styles.activityMeta}>
                             {act.title} •{' '}
-                            {new Date(act.date).toLocaleDateString('en-IN', {
+                            {formatLocalizedDate(act.date, language, {
                               day: 'numeric',
                               month: 'short',
                             })}
@@ -531,6 +770,7 @@ export default function Dashboard() {
             </View>
           </View>
         </ScrollView>
+        {renderTodayTransactionsModal()}
       </SafeAreaView>
     );
   }
@@ -589,7 +829,13 @@ export default function Dashboard() {
             </View>
 
             <View style={styles.miniStatsRow}>
-              <View style={styles.miniStat}>
+              <TouchableOpacity
+                style={styles.miniStat}
+                onPress={() => {
+                  setTodayFilter('ENTRY');
+                  setShowTodayModal(true);
+                }}
+              >
                 <View style={styles.miniStatHeader}>
                   <TrendingDown size={13} color="#64748b" />
                   <Text style={styles.miniStatLabel}>{t.todayWork}</Text>
@@ -600,9 +846,15 @@ export default function Dashboard() {
                 <Text style={styles.miniStatSub}>
                   {t.entriesCount.replace('{count}', todayEntries.length.toString())}
                 </Text>
-              </View>
+              </TouchableOpacity>
 
-              <View style={[styles.miniStat, styles.miniStatSuccess]}>
+              <TouchableOpacity
+                style={[styles.miniStat, styles.miniStatSuccess]}
+                onPress={() => {
+                  setTodayFilter('PAYMENT');
+                  setShowTodayModal(true);
+                }}
+              >
                 <View style={styles.miniStatHeader}>
                   <TrendingUp size={13} color={theme.colors.success} />
                   <Text style={[styles.miniStatLabel, styles.miniStatLabelSuccess]}>
@@ -615,9 +867,30 @@ export default function Dashboard() {
                 <Text style={[styles.miniStatSub, styles.miniStatSubSuccess]}>
                   {t.paymentsCount.replace('{count}', todayPayments.length.toString())}
                 </Text>
-              </View>
+              </TouchableOpacity>
             </View>
           </View>
+        </View>
+
+        <View style={{ paddingHorizontal: 16, marginTop: 14 }}>
+          <TouchableOpacity
+            style={styles.todayBannerBtn}
+            onPress={() => {
+              setTodayFilter('ALL');
+              setShowTodayModal(true);
+            }}
+          >
+            <View style={styles.todayBannerIcon}>
+              <Calendar size={18} color={theme.colors.primary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.todayBannerTitle}>
+                {t.viewTodayTransactions.replace('{count}', totalTodayCount.toString())}
+              </Text>
+              <Text style={styles.todayBannerSub}>{t.todayTxSub}</Text>
+            </View>
+            <ArrowRight size={18} color={theme.colors.primary} />
+          </TouchableOpacity>
         </View>
 
         {/* Daily Quick Actions */}
@@ -716,9 +989,14 @@ export default function Dashboard() {
                         <Text style={styles.avatarText}>{farmer.name.charAt(0)}</Text>
                       </View>
                       <View>
-                        <Text style={styles.debtorName}>{farmer.name}</Text>
+                        <Text style={styles.debtorName}>
+                          {localizeDisplayText(farmer.name, language)}
+                        </Text>
                         <Text style={styles.debtorVillage}>
-                          📍 {farmer.villageName || t.unknownVillage}
+                          📍{' '}
+                          {farmer.villageName
+                            ? localizeDisplayText(farmer.villageName, language)
+                            : t.unknownVillage}
                         </Text>
                       </View>
                     </View>
@@ -753,6 +1031,7 @@ export default function Dashboard() {
           </View>
         </View>
       </ScrollView>
+      {renderTodayTransactionsModal()}
     </SafeAreaView>
   );
 }
@@ -1443,6 +1722,156 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.15)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  todayBannerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#ffffff',
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: '#99f6e4',
+    padding: 14,
+  },
+  todayBannerIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#f0fdf4',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  todayBannerTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#0f172a',
+  },
+  todayBannerSub: {
+    fontSize: 11,
+    color: '#64748b',
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  todayModalBg: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,0.55)',
+    justifyContent: 'flex-end',
+  },
+  todayModalBgTablet: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  todayModalSheet: {
+    backgroundColor: '#ffffff',
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    padding: 20,
+    maxHeight: '85%',
+  },
+  todayModalSheetTablet: {
+    borderRadius: 26,
+    width: '100%',
+    maxWidth: 640,
+    maxHeight: '82%',
+  },
+  todayModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  todayModalTitle: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#0f172a',
+  },
+  todayModalSub: {
+    fontSize: 12,
+    color: '#64748b',
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  todayModalClose: {
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    backgroundColor: '#f1f5f9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  todaySummaryStrip: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 12,
+  },
+  todaySummaryBox: {
+    flex: 1,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+  },
+  todaySummaryLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#475569',
+  },
+  todaySummaryVal: {
+    fontSize: 18,
+    fontWeight: '900',
+    marginTop: 3,
+  },
+  todaySummaryCount: {
+    fontSize: 11,
+    color: '#64748b',
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  todayFilterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  todayFilterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 14,
+    backgroundColor: '#f1f5f9',
+  },
+  todayFilterChipActive: {
+    backgroundColor: theme.colors.primary,
+  },
+  todayFilterText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  todayFilterTextActive: {
+    color: '#ffffff',
+  },
+  todayEmptyBox: {
+    paddingVertical: 32,
+    alignItems: 'center',
+  },
+  todayTxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  todayTxNote: {
+    fontSize: 11,
+    fontStyle: 'italic',
+    color: '#64748b',
+    marginTop: 2,
+  },
+  todayTxVillage: {
+    fontSize: 10,
+    color: '#64748b',
+    fontWeight: '600',
+    marginTop: 2,
   },
 });
 

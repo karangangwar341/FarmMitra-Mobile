@@ -14,6 +14,7 @@ import { useLedgerStore } from '../../lib/store';
 import { translations } from '../../lib/translations';
 import { theme } from '../../lib/theme';
 import { useResponsiveLayout } from '../../lib/responsive';
+import { formatLocalizedDate, localizeDisplayText } from '../../lib/localize';
 import {
   ArrowLeft,
   Check,
@@ -118,10 +119,14 @@ export default function AddPayment() {
         <View style={styles.selectedFarmerCard}>
           <View style={styles.selectedLeft}>
             <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{selectedFarmer.name.charAt(0)}</Text>
+              <Text style={styles.avatarText}>
+                {localizeDisplayText(selectedFarmer.name, language).charAt(0)}
+              </Text>
             </View>
             <View>
-              <Text style={styles.selectedName}>{selectedFarmer.name}</Text>
+              <Text style={styles.selectedName}>
+                {localizeDisplayText(selectedFarmer.name, language)}
+              </Text>
               <Text style={styles.duesText}>
                 {outstandingDues > 0
                   ? `${t.dueShort}: ₹${outstandingDues.toLocaleString('en-IN')}`
@@ -180,12 +185,14 @@ export default function AddPayment() {
                     style={styles.farmerSelectBtn}
                   >
                     <View style={styles.avatarMini}>
-                      <Text style={styles.avatarTextMini}>{f.name.charAt(0)}</Text>
+                      <Text style={styles.avatarTextMini}>
+                        {localizeDisplayText(f.name, language).charAt(0)}
+                      </Text>
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.farmerName}>{f.name}</Text>
+                      <Text style={styles.farmerName}>{localizeDisplayText(f.name, language)}</Text>
                       <Text style={styles.farmerVillage}>
-                        📍 {f.villageName || t.unknownVillage}
+                        📍 {f.villageName ? localizeDisplayText(f.villageName, language) : t.unknownVillage}
                       </Text>
                     </View>
                     {bal > 0 ? (
@@ -211,11 +218,7 @@ export default function AddPayment() {
 
         <View style={styles.dateWrap}>
           <Text style={styles.dateText}>
-            {paymentDate.toLocaleDateString('en-IN', {
-              day: 'numeric',
-              month: 'short',
-              year: 'numeric',
-            })}
+            {formatLocalizedDate(paymentDate, language)}
           </Text>
         </View>
 

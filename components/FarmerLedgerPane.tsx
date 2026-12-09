@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
+  FlatList,
+  ActivityIndicator,
   Linking,
   Alert,
   Modal,
@@ -15,7 +17,13 @@ import { translations } from '../lib/translations';
 import { theme } from '../lib/theme';
 import { useResponsiveLayout } from '../lib/responsive';
 import {
+  formatLocalizedDate,
+  localizeDisplayText,
+  localizeStoredTerm,
+} from '../lib/localize';
+import {
   ArrowLeft,
+  Calendar,
   MapPin,
   Phone as PhoneIcon,
   MessageSquare,
@@ -26,6 +34,9 @@ import {
   Plus,
   IndianRupee,
 } from 'lucide-react-native';
+
+type DatePreset = 'ALL' | 'TODAY' | '7D' | 'MONTH' | 'CUSTOM';
+const PAGE_SIZE = 20;
 
 interface FarmerLedgerPaneProps {
   farmerId?: string;
@@ -42,6 +53,20 @@ export default function FarmerLedgerPane({
   const { isTablet } = useResponsiveLayout();
   const [selectedTx, setSelectedTx] = useState<any>(null);
   const [filterType, setFilterType] = useState<'ALL' | 'ENTRY' | 'PAYMENT'>('ALL');
+  const [datePreset, setDatePreset] = useState<DatePreset>('ALL');
+  const [customStartDate, setCustomStartDate] = useState<Date>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 30);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  });
+  const [customEndDate, setCustomEndDate] = useState<Date>(() => {
+    const d = new Date();
+    d.setHours(23, 59, 59, 999);
+    return d;
+  });
+  const [showDateModal, setShowDateModal] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const { farmers, entries, payments, language } = useLedgerStore();
   const t = translations[language];
@@ -50,17 +75,15 @@ export default function FarmerLedgerPane({
 
   const getStatusLabel = (status: string) => {
     const cleanStatus = (status || '').toUpperCase();
-    if (cleanStatus === 'PAID') {
-      return language === 'hindi' ? 'चुक्ता' : 'Paid';
-    }
-    if (cleanStatus === 'PARTIAL') {
-      return language === 'hindi' ? 'आंशिक' : 'Partial';
-    }
-    if (cleanStatus === 'RECEIVED') {
-      return language === 'hindi' ? 'प्राप्त' : 'Received';
-    }
-    return language === 'hindi' ? 'बकाया' : 'Pending';
+    if (cleanStatus === 'PAID') return t.paidStatus;
+    if (cleanStatus === 'PARTIAL') return t.partialStatus;
+    if (cleanStatus === 'RECEIVED') return t.receivedStatus;
+    return t.pendingStatus;
   };
+
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [farmerId, filterType, datePreset, customStartDate, customEndDate]);
 
   const farmerEntries = useMemo(
     () => (farmerId ? entries.filter((e) => e.farmerId === farmerId) : []),
@@ -72,34 +95,76 @@ export default function FarmerLedgerPane({
   );
 
   const combinedTimeline = useMemo(() => {
+    const now = new Date();
+    const todayStart = new Date(now);
+    todayStart.setHours(0, 0, 0, 0);
+
+    const sevenDaysStart = new Date(todayStart);
+    sevenDaysStart.setDate(sevenDaysStart.getDate() - 6);
+
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+
+    const startBound = new Date(customStartDate);
+    startBound.setHours(0, 0, 0, 0);
+    const endBound = new Date(customEndDate);
+    endBound.setHours(23, 59, 59, 999);
+
     const list = [
       ...farmerEntries.map((e) => ({ ...e, type: 'ENTRY' as const })),
       ...farmerPayments.map((p) => ({ ...p, type: 'PAYMENT' as const })),
     ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-    if (filterType === 'ALL') return list;
-    return list.filter((item) => item.type === filterType);
-  }, [farmerEntries, farmerPayments, filterType]);
+    return list.filter((item) => {
+      if (filterType !== 'ALL' && item.type !== filterType) return false;
+      if (datePreset === 'ALL') return true;
+      const itemDate = new Date(item.date);
+      if (datePreset === 'TODAY') return itemDate >= todayStart;
+      if (datePreset === '7D') return itemDate >= sevenDaysStart;
+      if (datePreset === 'MONTH') return itemDate >= monthStart;
+      if (datePreset === 'CUSTOM') return itemDate >= startBound && itemDate <= endBound;
+      return true;
+    });
+  }, [farmerEntries, farmerPayments, filterType, datePreset, customStartDate, customEndDate]);
+
+  const displayedTimeline = useMemo(
+    () => combinedTimeline.slice(0, visibleCount),
+    [combinedTimeline, visibleCount]
+  );
+
+  const hasMoreItems = visibleCount < combinedTimeline.length;
+
+  const handleLoadMore = () => {
+    if (!hasMoreItems) return;
+    setVisibleCount((prev) => Math.min(prev + PAGE_SIZE, combinedTimeline.length));
+  };
+
+  const shiftCustomDate = (which: 'start' | 'end', daysDelta: number) => {
+    if (which === 'start') {
+      const next = new Date(customStartDate);
+      next.setDate(next.getDate() + daysDelta);
+      setCustomStartDate(next);
+    } else {
+      const next = new Date(customEndDate);
+      next.setDate(next.getDate() + daysDelta);
+      setCustomEndDate(next);
+    }
+  };
 
   if (!farmer) {
     return (
       <View style={styles.emptyPaneContainer}>
         <Text style={styles.emptyPaneIcon}>📒</Text>
-        <Text style={styles.emptyPaneTitle}>
-          {language === 'hindi'
-            ? 'बही-खाता देखने के लिए किसान चुनें'
-            : language === 'hinglish'
-              ? 'Bahi Khata dekhne ke liye Kisan chunein'
-              : 'Select a farmer to view their ledger'}
-        </Text>
-        <Text style={styles.emptyPaneDesc}>
-          {language === 'hindi'
-            ? 'बाईं ओर से किसी भी किसान पर टैप करें।'
-            : 'Tap any farmer on the left list to view entries, payments, and WhatsApp reminders.'}
-        </Text>
+        <Text style={styles.emptyPaneTitle}>{t.selectFarmerLedgerTitle}</Text>
+        <Text style={styles.emptyPaneDesc}>{t.selectFarmerLedgerDesc}</Text>
       </View>
     );
   }
+
+  const displayFarmerName = localizeDisplayText(farmer.name, language);
+  const displayVillage = farmer.villageName
+    ? localizeDisplayText(farmer.villageName, language)
+    : t.unknownVillage;
+  const displayFarmerNotes = farmer.notes ? localizeDisplayText(farmer.notes, language) : '';
 
   const totalCharge = farmerEntries.reduce((sum, e) => sum + e.totalAmount, 0);
   const totalPaid = farmerPayments.reduce((sum, p) => sum + p.amount, 0);
@@ -111,22 +176,23 @@ export default function FarmerLedgerPane({
 
   const lastPayment =
     farmerPayments.length > 0
-      ? new Date(
+      ? formatLocalizedDate(
           [...farmerPayments].sort(
             (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-          )[0].date
-        ).toLocaleDateString('en-IN')
-      : 'N/A';
+          )[0].date,
+          language
+        )
+      : '—';
 
   const handleSendReminder = (type: 'reminder' | 'ledger') => {
     let messageText = '';
     if (type === 'reminder') {
       messageText = t.whatsappRemindText
-        .replace('{farmer}', farmer.name)
+        .replace('{farmer}', displayFarmerName)
         .replace('{amount}', pendingAmount.toString());
     } else {
       messageText = t.whatsappLedgerText
-        .replace('{farmer}', farmer.name)
+        .replace('{farmer}', displayFarmerName)
         .replace('{pending}', pendingAmount.toString())
         .replace('{paid}', totalPaid.toString())
         .replace('{date}', lastPayment);
@@ -160,17 +226,17 @@ export default function FarmerLedgerPane({
             )}
 
             <View style={styles.avatarCircle}>
-              <Text style={styles.avatarLetter}>{farmer.name.charAt(0)}</Text>
+              <Text style={styles.avatarLetter}>{displayFarmerName.charAt(0)}</Text>
             </View>
 
             <View style={{ flex: 1 }}>
               <Text style={styles.farmerName} numberOfLines={1}>
-                {farmer.name}
+                {displayFarmerName}
               </Text>
               <View style={styles.metaRow}>
                 <View style={styles.metaCol}>
                   <MapPin size={11} color="#94a3b8" />
-                  <Text style={styles.metaText}>{farmer.villageName || 'अज्ञात'}</Text>
+                  <Text style={styles.metaText}>{displayVillage}</Text>
                 </View>
                 {farmer.phone ? (
                   <View style={styles.metaCol}>
@@ -194,9 +260,7 @@ export default function FarmerLedgerPane({
               }
             >
               <Plus size={15} color="#ffffff" />
-              <Text style={styles.quickEntryBtnText}>
-                {language === 'english' ? 'Entry' : 'एंट्री'}
-              </Text>
+              <Text style={styles.quickEntryBtnText}>{t.entryBtnShort}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -209,21 +273,19 @@ export default function FarmerLedgerPane({
               }
             >
               <IndianRupee size={15} color={theme.colors.primary} />
-              <Text style={styles.quickPayBtnText}>
-                {language === 'english' ? 'Pay' : 'भुगतान'}
-              </Text>
+              <Text style={styles.quickPayBtnText}>{t.payBtnShort}</Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {farmer.notes ? <Text style={styles.notesText}>📝 {farmer.notes}</Text> : null}
+        {displayFarmerNotes ? <Text style={styles.notesText}>📝 {displayFarmerNotes}</Text> : null}
 
-        {/* Filter Pills */}
+        {/* Type Filter Pills */}
         <View style={styles.filterRow}>
           {[
-            { key: 'ALL', label: language === 'hindi' ? 'सभी' : 'All', count: farmerEntries.length + farmerPayments.length },
-            { key: 'ENTRY', label: language === 'hindi' ? 'सेवाएं' : 'Services', count: farmerEntries.length },
-            { key: 'PAYMENT', label: language === 'hindi' ? 'भुगतान' : 'Payments', count: farmerPayments.length },
+            { key: 'ALL', label: t.allFilter, count: farmerEntries.length + farmerPayments.length },
+            { key: 'ENTRY', label: t.servicesFilter, count: farmerEntries.length },
+            { key: 'PAYMENT', label: t.paymentsFilter, count: farmerPayments.length },
           ].map((tab) => {
             const active = filterType === tab.key;
             return (
@@ -239,164 +301,217 @@ export default function FarmerLedgerPane({
             );
           })}
         </View>
+
+        {/* Date Filter Bar */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.dateFilterRow}
+        >
+          {(
+            [
+              { key: 'ALL', label: t.allDates },
+              { key: 'TODAY', label: t.todayFilter },
+              { key: '7D', label: t.last7Days },
+              { key: 'MONTH', label: t.thisMonth },
+              {
+                key: 'CUSTOM',
+                label:
+                  datePreset === 'CUSTOM'
+                    ? `${formatLocalizedDate(customStartDate, language, { day: 'numeric', month: 'short' })} – ${formatLocalizedDate(customEndDate, language, { day: 'numeric', month: 'short' })}`
+                    : t.customDates,
+              },
+            ] as { key: DatePreset; label: string }[]
+          ).map((df) => {
+            const active = datePreset === df.key;
+            return (
+              <TouchableOpacity
+                key={df.key}
+                style={[styles.dateChip, active && styles.dateChipActive]}
+                onPress={() => {
+                  if (df.key === 'CUSTOM') {
+                    setShowDateModal(true);
+                  } else {
+                    setDatePreset(df.key);
+                  }
+                }}
+              >
+                {df.key === 'CUSTOM' ? (
+                  <Calendar size={11} color={active ? theme.colors.primary : '#64748b'} />
+                ) : null}
+                <Text style={[styles.dateChipText, active && styles.dateChipTextActive]}>
+                  {df.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
       </View>
 
-      {/* Timeline List */}
-      <ScrollView
+      {/* Infinite-Scroll Paginated Timeline */}
+      <FlatList
+        data={displayedTimeline}
+        keyExtractor={(item) => `${item.type}-${item.id}`}
+        showsVerticalScrollIndicator={false}
+        onEndReached={handleLoadMore}
+        onEndReachedThreshold={0.35}
         contentContainerStyle={[
           styles.scroll,
           !isEmbedded && styles.scrollWithStickyBottom,
         ]}
-        showsVerticalScrollIndicator={false}
-      >
-        <Text style={styles.sectionHeading}>
-          {language === 'hindi'
-            ? 'बही खाता डायरी'
-            : language === 'hinglish'
-              ? 'Bahi Khata Diary'
-              : 'Diary Timeline'}
-        </Text>
-
-        {combinedTimeline.length === 0 ? (
+        ListHeaderComponent={
+          <View style={styles.timelineHeaderRow}>
+            <Text style={styles.sectionHeading}>{t.diaryTimelineTitle}</Text>
+            {combinedTimeline.length > 0 ? (
+              <Text style={styles.paginationHint}>
+                {t.showingCountOf
+                  .replace('{shown}', displayedTimeline.length.toString())
+                  .replace('{total}', combinedTimeline.length.toString())}
+              </Text>
+            ) : null}
+          </View>
+        }
+        ListEmptyComponent={
           <View style={styles.emptyCard}>
             <Text style={styles.emptyIconText}>📝</Text>
-            <Text style={styles.emptyTitle}>
-              {language === 'hindi'
-                ? 'कोई एंट्री नहीं है।'
-                : language === 'hinglish'
-                  ? 'Koi entry nahi hai.'
-                  : 'No entries found.'}
-            </Text>
-            <Text style={styles.emptyDesc}>
-              {language === 'hindi'
-                ? 'ऊपर "+ एंट्री" बटन दबाकर नया काम जोड़ें।'
-                : 'Tap "+ Entry" above to add the first service record.'}
-            </Text>
+            <Text style={styles.emptyTitle}>{t.noEntries}</Text>
+            <Text style={styles.emptyDesc}>{t.tapEntryHint}</Text>
           </View>
-        ) : (
-          combinedTimeline.map((item) => {
-            const isEntry = item.type === 'ENTRY';
-            const formattedDate = new Date(item.date).toLocaleDateString('en-IN', {
-              day: 'numeric',
-              month: 'short',
-              year: 'numeric',
-            });
+        }
+        ListFooterComponent={
+          hasMoreItems ? (
+            <TouchableOpacity style={styles.loadMoreBox} onPress={handleLoadMore}>
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+              <View>
+                <Text style={styles.loadMoreTitle}>{t.loadMoreBtn}</Text>
+                <Text style={styles.loadMoreSub}>{t.scrollForMore}</Text>
+              </View>
+            </TouchableOpacity>
+          ) : combinedTimeline.length > PAGE_SIZE ? (
+            <View style={styles.allLoadedPill}>
+              <Text style={styles.allLoadedText}>
+                {t.allLoadedMsg.replace('{total}', combinedTimeline.length.toString())}
+              </Text>
+            </View>
+          ) : null
+        }
+        renderItem={({ item }) => {
+          const isEntry = item.type === 'ENTRY';
+          const formattedDate = formatLocalizedDate(item.date, language);
+          const itemServiceLabel = isEntry
+            ? localizeStoredTerm(item.serviceName, language)
+            : t.receivePayment;
+          const itemCropLabel = isEntry ? localizeStoredTerm(item.cropName, language) : '';
+          const itemMethodLabel = !isEntry ? localizeStoredTerm(item.method, language) : '';
+          const itemNotes = item.notes ? localizeDisplayText(item.notes, language) : '';
 
-            return (
-              <TouchableOpacity
-                key={item.id}
-                onPress={() => setSelectedTx(item)}
+          return (
+            <TouchableOpacity
+              onPress={() => setSelectedTx(item)}
+              style={[
+                styles.timelineCard,
+                isEntry ? styles.timelineCardEntry : styles.timelineCardPayment,
+              ]}
+            >
+              <View
                 style={[
-                  styles.timelineCard,
-                  isEntry ? styles.timelineCardEntry : styles.timelineCardPayment,
+                  styles.indicatorBar,
+                  { backgroundColor: isEntry ? theme.colors.danger : theme.colors.success },
                 ]}
-              >
-                <View
-                  style={[
-                    styles.indicatorBar,
-                    { backgroundColor: isEntry ? theme.colors.danger : theme.colors.success },
-                  ]}
-                />
+              />
 
-                <View style={styles.timelineLeft}>
-                  <Text style={styles.timelineDate}>{formattedDate}</Text>
+              <View style={styles.timelineLeft}>
+                <Text style={styles.timelineDate}>{formattedDate}</Text>
 
-                  {isEntry ? (
-                    <>
-                      <Text style={styles.timelineTitle}>
-                        {t[item.serviceName as keyof typeof t] || item.serviceName}
+                {isEntry ? (
+                  <>
+                    <Text style={styles.timelineTitle}>{itemServiceLabel}</Text>
+
+                    <View style={styles.timelineMeta}>
+                      <Text style={styles.timelineMetaText}>
+                        {t.cropLabel}: {itemCropLabel}
                       </Text>
+                      <Text style={styles.timelineMetaDivider}>•</Text>
+                      <Text style={styles.timelineMetaText}>
+                        {item.area} {t.bighaUnit}
+                      </Text>
+                    </View>
 
-                      <View style={styles.timelineMeta}>
-                        <Text style={styles.timelineMetaText}>
-                          {language === 'hindi' ? 'फसल' : 'Crop'}:{' '}
-                          {t[item.cropName as keyof typeof t] || item.cropName}
-                        </Text>
-                        <Text style={styles.timelineMetaDivider}>•</Text>
-                        <Text style={styles.timelineMetaText}>
-                          {item.area} {language === 'hindi' ? 'बीघा' : 'Bigha'}
-                        </Text>
-                      </View>
+                    {itemNotes ? (
+                      <Text style={styles.timelineNotes}>"{itemNotes}"</Text>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.timelineTitlePayment}>{t.receivePayment}</Text>
+                    <View style={styles.timelineMeta}>
+                      <Text style={styles.timelineMetaText}>
+                        {t.methodLabel}: {itemMethodLabel}
+                      </Text>
+                    </View>
+                    {itemNotes ? (
+                      <Text style={styles.timelineNotes}>"{itemNotes}"</Text>
+                    ) : null}
+                  </>
+                )}
+              </View>
 
-                      {item.notes ? (
-                        <Text style={styles.timelineNotes}>"{item.notes}"</Text>
-                      ) : null}
-                    </>
-                  ) : (
-                    <>
-                      <Text style={styles.timelineTitlePayment}>{t.receivePayment}</Text>
-                      <View style={styles.timelineMeta}>
-                        <Text style={styles.timelineMetaText}>
-                          {language === 'hindi' ? 'भुगतान' : 'Method'}:{' '}
-                          {t[item.method?.toLowerCase() as keyof typeof t] || item.method}
-                        </Text>
-                      </View>
-                      {item.notes ? (
-                        <Text style={styles.timelineNotes}>"{item.notes}"</Text>
-                      ) : null}
-                    </>
-                  )}
-                </View>
-
-                <View style={styles.timelineRight}>
-                  {isEntry ? (
-                    <View style={styles.alignEnd}>
-                      <Text style={styles.amountTextEntry}>₹{item.totalAmount}</Text>
-                      <View
+              <View style={styles.timelineRight}>
+                {isEntry ? (
+                  <View style={styles.alignEnd}>
+                    <Text style={styles.amountTextEntry}>₹{item.totalAmount}</Text>
+                    <View
+                      style={[
+                        styles.badge,
+                        item.status === 'PAID'
+                          ? styles.badgePaid
+                          : item.status === 'PARTIAL'
+                            ? styles.badgePartial
+                            : styles.badgePending,
+                      ]}
+                    >
+                      {item.status === 'PAID' ? <Check size={8} color="#16a34a" /> : null}
+                      {item.status === 'PARTIAL' ? <Clock size={8} color="#d97706" /> : null}
+                      <Text
                         style={[
-                          styles.badge,
+                          styles.badgeText,
                           item.status === 'PAID'
-                            ? styles.badgePaid
+                            ? styles.badgeTextPaid
                             : item.status === 'PARTIAL'
-                              ? styles.badgePartial
-                              : styles.badgePending,
+                              ? styles.badgeTextPartial
+                              : styles.badgeTextPending,
                         ]}
                       >
-                        {item.status === 'PAID' ? <Check size={8} color="#16a34a" /> : null}
-                        {item.status === 'PARTIAL' ? <Clock size={8} color="#d97706" /> : null}
-                        <Text
-                          style={[
-                            styles.badgeText,
-                            item.status === 'PAID'
-                              ? styles.badgeTextPaid
-                              : item.status === 'PARTIAL'
-                                ? styles.badgeTextPartial
-                                : styles.badgeTextPending,
-                          ]}
-                        >
-                          {getStatusLabel(item.status)}
-                        </Text>
-                      </View>
-                      {item.status !== 'PAID' && item.remainingAmount < item.totalAmount ? (
-                        <Text style={styles.baakiText}>
-                          {language === 'hindi' ? 'बकाया' : 'Due'}: ₹{item.remainingAmount}
-                        </Text>
-                      ) : null}
+                        {getStatusLabel(item.status)}
+                      </Text>
                     </View>
-                  ) : (
-                    <View style={styles.alignEnd}>
-                      <Text style={styles.amountTextPayment}>+ ₹{item.amount}</Text>
-                      <View style={[styles.badge, styles.badgePaid]}>
-                        <Text style={[styles.badgeText, styles.badgeTextPaid]}>
-                          {language === 'hindi' ? 'जमा' : 'Collected'}
-                        </Text>
-                      </View>
+                    {item.status !== 'PAID' && item.remainingAmount < item.totalAmount ? (
+                      <Text style={styles.baakiText}>
+                        {t.dueShort}: ₹{item.remainingAmount}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : (
+                  <View style={styles.alignEnd}>
+                    <Text style={styles.amountTextPayment}>+ ₹{item.amount}</Text>
+                    <View style={[styles.badge, styles.badgePaid]}>
+                      <Text style={[styles.badgeText, styles.badgeTextPaid]}>
+                        {t.collectedBadge}
+                      </Text>
                     </View>
-                  )}
-                </View>
-              </TouchableOpacity>
-            );
-          })
-        )}
-      </ScrollView>
+                  </View>
+                )}
+              </View>
+            </TouchableOpacity>
+          );
+        }}
+      />
 
       {/* Bottom Summary & WhatsApp Reminders */}
       <View style={isEmbedded ? styles.embeddedBottom : styles.stickyBottom}>
         <View style={styles.metricsRow}>
           <View style={styles.metricItem}>
-            <Text style={styles.metricLabel}>
-              {language === 'hindi' ? 'कुल कार्य' : 'Total Work'}
-            </Text>
+            <Text style={styles.metricLabel}>{t.totalWorkLabel}</Text>
             <Text style={styles.metricVal}>₹{totalCharge.toLocaleString('en-IN')}</Text>
           </View>
           <View style={[styles.metricItem, styles.metricBorder]}>
@@ -422,12 +537,10 @@ export default function FarmerLedgerPane({
           <View style={styles.clearCard}>
             <View style={styles.clearHeader}>
               <Check size={16} color="#16a34a" />
-              <Text style={styles.clearTextHeading}>
-                {language === 'hindi' ? 'सभी भुगतान चुकता हैं!' : 'All payments cleared!'}
-              </Text>
+              <Text style={styles.clearTextHeading}>{t.allClearedBanner}</Text>
             </View>
             <Text style={styles.advanceLabel}>
-              किसान का अग्रिम (Advance): ₹{advanceAmount.toLocaleString('en-IN')}
+              {t.advanceLabelText}: ₹{advanceAmount.toLocaleString('en-IN')}
             </Text>
           </View>
         ) : pendingAmount > 0 ? (
@@ -445,22 +558,128 @@ export default function FarmerLedgerPane({
               onPress={() => handleSendReminder('ledger')}
             >
               <Share2 size={16} color={theme.colors.success} style={styles.btnIcon} />
-              <Text style={styles.statementText}>Share Statement</Text>
+              <Text style={styles.statementText}>{t.shareStatementBtn}</Text>
             </TouchableOpacity>
           </View>
         ) : (
           <View style={styles.clearCard}>
             <View style={styles.clearHeader}>
               <Check size={16} color="#16a34a" />
-              <Text style={styles.clearTextHeading}>
-                {language === 'hindi'
-                  ? 'सभी भुगतान चुकता हैं! कोई बकाया नहीं है।'
-                  : 'All payments cleared! No outstanding dues.'}
-              </Text>
+              <Text style={styles.clearTextHeading}>{t.allClearedFullBanner}</Text>
             </View>
           </View>
         )}
       </View>
+
+      {/* Custom Date Range Picker Modal */}
+      <Modal
+        visible={showDateModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowDateModal(false)}
+      >
+        <View style={styles.modalBg}>
+          <View style={[styles.modalCard, isTablet && styles.modalCardTablet]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>{t.customDates}</Text>
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setShowDateModal(false)}
+              >
+                <X size={18} color="#64748b" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.datePickCard}>
+              <Text style={styles.datePickLabel}>{t.fromDateLabel}</Text>
+              <View style={styles.dateStepperRow}>
+                <TouchableOpacity
+                  style={styles.dateStepBtn}
+                  onPress={() => shiftCustomDate('start', -7)}
+                >
+                  <Text style={styles.dateStepText}>−7</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.dateStepBtn}
+                  onPress={() => shiftCustomDate('start', -1)}
+                >
+                  <Text style={styles.dateStepText}>−1</Text>
+                </TouchableOpacity>
+                <Text style={styles.datePickVal}>
+                  {formatLocalizedDate(customStartDate, language)}
+                </Text>
+                <TouchableOpacity
+                  style={styles.dateStepBtn}
+                  onPress={() => shiftCustomDate('start', 1)}
+                >
+                  <Text style={styles.dateStepText}>+1</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.dateStepBtn}
+                  onPress={() => shiftCustomDate('start', 7)}
+                >
+                  <Text style={styles.dateStepText}>+7</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <View style={[styles.datePickCard, { marginTop: 10 }]}>
+              <Text style={styles.datePickLabel}>{t.toDateLabel}</Text>
+              <View style={styles.dateStepperRow}>
+                <TouchableOpacity
+                  style={styles.dateStepBtn}
+                  onPress={() => shiftCustomDate('end', -7)}
+                >
+                  <Text style={styles.dateStepText}>−7</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.dateStepBtn}
+                  onPress={() => shiftCustomDate('end', -1)}
+                >
+                  <Text style={styles.dateStepText}>−1</Text>
+                </TouchableOpacity>
+                <Text style={styles.datePickVal}>
+                  {formatLocalizedDate(customEndDate, language)}
+                </Text>
+                <TouchableOpacity
+                  style={styles.dateStepBtn}
+                  onPress={() => shiftCustomDate('end', 1)}
+                >
+                  <Text style={styles.dateStepText}>+1</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.dateStepBtn}
+                  onPress={() => shiftCustomDate('end', 7)}
+                >
+                  <Text style={styles.dateStepText}>+7</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <View style={styles.dateModalActions}>
+              <TouchableOpacity
+                style={styles.dateResetBtn}
+                onPress={() => {
+                  setDatePreset('ALL');
+                  setShowDateModal(false);
+                }}
+              >
+                <Text style={styles.dateResetText}>{t.resetBtn}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.dateApplyBtn}
+                onPress={() => {
+                  setDatePreset('CUSTOM');
+                  setShowDateModal(false);
+                }}
+              >
+                <Check size={15} color="#ffffff" />
+                <Text style={styles.dateApplyText}>{t.applyBtn}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Transaction Details Modal */}
       <Modal
@@ -474,13 +693,7 @@ export default function FarmerLedgerPane({
             <View style={[styles.modalCard, isTablet && styles.modalCardTablet]}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>
-                  {selectedTx.type === 'ENTRY'
-                    ? language === 'hindi'
-                      ? 'सेवा का विवरण'
-                      : 'Service Entry Details'
-                    : language === 'hindi'
-                      ? 'भुगतान का विवरण'
-                      : 'Payment Details'}
+                  {selectedTx.type === 'ENTRY' ? t.serviceDetailsTitle : t.paymentDetailsTitle}
                 </Text>
                 <TouchableOpacity
                   style={styles.modalCloseBtn}
@@ -491,9 +704,7 @@ export default function FarmerLedgerPane({
               </View>
 
               <View style={styles.modalDisplayPanel}>
-                <Text style={styles.modalAmtLabel}>
-                  {language === 'hindi' ? 'कुल राशि' : 'Amount'}
-                </Text>
+                <Text style={styles.modalAmtLabel}>{t.totalAmountLabel}</Text>
                 <Text
                   style={[
                     styles.modalAmtVal,
@@ -530,79 +741,56 @@ export default function FarmerLedgerPane({
 
               <View style={styles.detailsBlock}>
                 <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>
-                    {language === 'hindi' ? 'किसान का नाम' : 'Farmer'}
-                  </Text>
-                  <Text style={styles.detailVal}>{farmer.name}</Text>
+                  <Text style={styles.detailLabel}>{t.farmerLabel}</Text>
+                  <Text style={styles.detailVal}>{displayFarmerName}</Text>
                 </View>
                 <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>
-                    {language === 'hindi' ? 'तारीख' : 'Date'}
-                  </Text>
+                  <Text style={styles.detailLabel}>{t.dateLabel}</Text>
                   <Text style={styles.detailVal}>
-                    {new Date(selectedTx.date).toLocaleDateString('en-IN', {
-                      day: 'numeric',
-                      month: 'short',
-                      year: 'numeric',
-                    })}
+                    {formatLocalizedDate(selectedTx.date, language)}
                   </Text>
                 </View>
 
                 {selectedTx.type === 'ENTRY' ? (
                   <>
                     <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>
-                        {language === 'hindi' ? 'सेवा / काम' : 'Service'}
-                      </Text>
+                      <Text style={styles.detailLabel}>{t.serviceLabel}</Text>
                       <Text style={styles.detailVal}>
-                        {t[selectedTx.serviceName as keyof typeof t] || selectedTx.serviceName}
+                        {localizeStoredTerm(selectedTx.serviceName, language)}
                       </Text>
                     </View>
                     <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>
-                        {language === 'hindi' ? 'फसल' : 'Crop'}
-                      </Text>
+                      <Text style={styles.detailLabel}>{t.cropLabel}</Text>
                       <Text style={styles.detailVal}>
-                        {t[selectedTx.cropName as keyof typeof t] || selectedTx.cropName}
+                        {localizeStoredTerm(selectedTx.cropName, language)}
                       </Text>
                     </View>
                     <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>
-                        {language === 'hindi' ? 'रकबा' : 'Area'}
-                      </Text>
+                      <Text style={styles.detailLabel}>{t.areaLabel}</Text>
                       <Text style={styles.detailVal}>
-                        {selectedTx.area} {language === 'hindi' ? 'बीघा' : 'Bigha'}
+                        {selectedTx.area} {t.bighaUnit}
                       </Text>
                     </View>
                     <View style={styles.detailRow}>
-                      <Text style={styles.detailLabel}>
-                        {language === 'hindi' ? 'दर प्रति बीघा' : 'Rate per Bigha'}
-                      </Text>
+                      <Text style={styles.detailLabel}>{t.ratePerBigha}</Text>
                       <Text style={styles.detailVal}>₹{selectedTx.ratePerBigha}</Text>
                     </View>
                   </>
                 ) : (
                   <View style={styles.detailRow}>
-                    <Text style={styles.detailLabel}>
-                      {language === 'hindi' ? 'भुगतान प्रकार' : 'Method'}
-                    </Text>
+                    <Text style={styles.detailLabel}>{t.methodLabel}</Text>
                     <Text style={styles.detailVal}>
-                      {t[selectedTx.method?.toLowerCase() as keyof typeof t] ||
-                        selectedTx.method}
+                      {localizeStoredTerm(selectedTx.method, language)}
                     </Text>
                   </View>
                 )}
 
                 <View style={styles.notesBlock}>
-                  <Text style={styles.notesBlockTitle}>
-                    {language === 'hindi' ? 'विशेष टिप्पणी' : 'Notes'}
-                  </Text>
+                  <Text style={styles.notesBlockTitle}>{t.notesLabel}</Text>
                   <Text style={styles.notesBlockDesc}>
                     {selectedTx.notes
-                      ? `"${selectedTx.notes}"`
-                      : language === 'hindi'
-                        ? 'कोई नोट नहीं लिखा गया।'
-                        : 'No notes written.'}
+                      ? `"${localizeDisplayText(selectedTx.notes, language)}"`
+                      : t.noNotesText}
                   </Text>
                 </View>
               </View>
@@ -611,9 +799,7 @@ export default function FarmerLedgerPane({
                 style={styles.closeModalBtn}
                 onPress={() => setSelectedTx(null)}
               >
-                <Text style={styles.closeModalText}>
-                  {language === 'hindi' ? 'वापस' : 'Close'}
-                </Text>
+                <Text style={styles.closeModalText}>{t.closeBtn}</Text>
               </TouchableOpacity>
             </View>
           ) : null}
@@ -1165,5 +1351,149 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: '#475569',
     fontSize: 13,
+  },
+  dateFilterRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 8,
+    paddingBottom: 2,
+  },
+  dateChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  dateChipActive: {
+    backgroundColor: '#f0fdf4',
+    borderColor: theme.colors.primary,
+  },
+  dateChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748b',
+  },
+  dateChipTextActive: {
+    color: theme.colors.primary,
+  },
+  timelineHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  paginationHint: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748b',
+  },
+  loadMoreBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    marginTop: 4,
+    marginBottom: 12,
+  },
+  loadMoreTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: theme.colors.primary,
+  },
+  loadMoreSub: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748b',
+  },
+  allLoadedPill: {
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+  allLoadedText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#94a3b8',
+  },
+  datePickCard: {
+    backgroundColor: '#f8fafc',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  datePickLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#475569',
+    marginBottom: 8,
+  },
+  dateStepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  dateStepBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+  },
+  dateStepText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#334155',
+  },
+  datePickVal: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#0f172a',
+  },
+  dateModalActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+  },
+  dateResetBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#f1f5f9',
+    alignItems: 'center',
+  },
+  dateResetText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  dateApplyBtn: {
+    flex: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: theme.colors.primary,
+  },
+  dateApplyText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#ffffff',
   },
 });

@@ -14,6 +14,7 @@ import { reconstructLedgerFIFO } from './fifo';
 import { Language } from './translations';
 import { createLocalUserId, sha256Hex, verifyPinLocal } from './security';
 import { normalizeIndianPhone } from './contacts';
+import { alignInputForSave } from './localize';
 
 const BACKEND_URL = 'https://farmmitra-ysq7.onrender.com';
 
@@ -41,19 +42,9 @@ export interface CustomRateMeta {
 }
 
 export interface SinchaiRateSettings {
-  byIrrigationType: Record<string, number | null>;
   byCrop: Record<string, number | null>;
-  customIrrigationTypes: CustomRateMeta[];
   customCrops: CustomRateMeta[];
 }
-
-export const BUILTIN_IRRIGATION_TYPES = [
-  'tubewell',
-  'diesel_engine',
-  'canal',
-  'solar_pump',
-  'drip',
-] as const;
 
 export const BUILTIN_CROP_KEYS = [
   'wheat',
@@ -68,13 +59,6 @@ export const BUILTIN_CROP_KEYS = [
 ] as const;
 
 export const DEFAULT_SINCHAI_RATES: SinchaiRateSettings = {
-  byIrrigationType: {
-    tubewell: null,
-    diesel_engine: null,
-    canal: null,
-    solar_pump: null,
-    drip: null,
-  },
   byCrop: {
     wheat: null,
     paddy: null,
@@ -86,44 +70,28 @@ export const DEFAULT_SINCHAI_RATES: SinchaiRateSettings = {
     vegetables: null,
     other: null,
   },
-  customIrrigationTypes: [],
   customCrops: [],
 };
 
 function normalizeSinchaiRates(raw?: Partial<SinchaiRateSettings> | null): SinchaiRateSettings {
   return {
-    byIrrigationType: {
-      ...DEFAULT_SINCHAI_RATES.byIrrigationType,
-      ...(raw?.byIrrigationType || {}),
-    },
     byCrop: {
       ...DEFAULT_SINCHAI_RATES.byCrop,
       ...(raw?.byCrop || {}),
     },
-    customIrrigationTypes: Array.isArray(raw?.customIrrigationTypes)
-      ? raw.customIrrigationTypes
-      : [],
     customCrops: Array.isArray(raw?.customCrops) ? raw.customCrops : [],
   };
 }
 
 export function resolveSinchaiRate(
   serviceName: string,
-  irrigationType: string,
   cropName: string,
   activeRates: ServiceRateConfig[],
   sinchaiRates: SinchaiRateSettings
-): { rate: number; source: 'irrigation' | 'crop' | 'default' } {
+): { rate: number; source: 'crop' | 'default' } {
   const defaultRate = activeRates.find((r) => r.name === serviceName)?.rate ?? 100;
   if (serviceName !== 'water') {
     return { rate: defaultRate, source: 'default' };
-  }
-
-  if (irrigationType && irrigationType !== 'default') {
-    const typeRate = sinchaiRates.byIrrigationType[irrigationType];
-    if (typeof typeRate === 'number' && typeRate > 0) {
-      return { rate: typeRate, source: 'irrigation' };
-    }
   }
 
   if (cropName) {
@@ -690,18 +658,22 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
 
     completeOnboarding: async ({ language, rates, name, businessName, phone }) => {
       const existingUser = get().currentUser;
+      const alignedName = name?.trim() ? alignInputForSave(name, language) : undefined;
+      const alignedBusiness = businessName?.trim()
+        ? alignInputForSave(businessName, language)
+        : undefined;
       const user: UserSession = existingUser
         ? {
             ...existingUser,
             language,
-            name: name?.trim() || existingUser.name || 'Mitra Operator',
-            businessName: businessName?.trim() || existingUser.businessName || 'मेरा खेती खाता',
+            name: alignedName || existingUser.name || 'Mitra Operator',
+            businessName: alignedBusiness || existingUser.businessName || 'मेरा खेती खाता',
             phone: phone?.trim() || existingUser.phone,
           }
         : {
             id: createLocalUserId(),
-            name: name?.trim() || 'Mitra Operator',
-            businessName: businessName?.trim() || 'मेरा खेती खाता',
+            name: alignedName || 'Mitra Operator',
+            businessName: alignedBusiness || 'मेरा खेती खाता',
             phone: phone?.trim() || undefined,
             language,
             pinEnabled: false,
@@ -782,19 +754,23 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
 
     updateProfile: async (updates) => {
       const existing = get().currentUser;
+      const lang = get().language;
       const baseUser: UserSession = existing || {
         id: createLocalUserId(),
         name: 'Mitra Operator',
         businessName: 'मेरा खेती खाता',
-        language: get().language,
+        language: lang,
         pinEnabled: false,
       };
       const updatedUser: UserSession = {
         ...baseUser,
-        name: updates.name !== undefined ? updates.name.trim() || 'Mitra Operator' : baseUser.name,
+        name:
+          updates.name !== undefined
+            ? alignInputForSave(updates.name, lang) || 'Mitra Operator'
+            : baseUser.name,
         businessName:
           updates.businessName !== undefined
-            ? updates.businessName.trim() || 'मेरा खेती खाता'
+            ? alignInputForSave(updates.businessName, lang) || 'मेरा खेती खाता'
             : baseUser.businessName,
         phone: updates.phone !== undefined ? updates.phone.trim() || undefined : baseUser.phone,
       };
@@ -901,16 +877,19 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     },
 
     addFarmer: async (name, villageName, phone, notes) => {
-      const { currentUser, autoBackupEnabled } = get();
+      const { currentUser, autoBackupEnabled, language } = get();
       const userId = currentUser?.id || 'local-default';
+      const alignedName = alignInputForSave(name, language);
+      const alignedVillage = alignInputForSave(villageName, language);
+      const alignedNotes = notes ? alignInputForSave(notes, language) : undefined;
 
       let village = get().villages.find(
-        (v) => v.name.toLowerCase() === villageName.trim().toLowerCase()
+        (v) => v.name.toLowerCase() === alignedVillage.trim().toLowerCase()
       );
       if (!village) {
         village = {
           id: `vil-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`,
-          name: villageName.trim(),
+          name: alignedVillage.trim(),
           userId,
           createdAt: new Date().toISOString(),
         };
@@ -926,11 +905,11 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
 
       const newFarmer: LocalFarmer = {
         id: `far-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`,
-        name: name.trim(),
+        name: alignedName.trim(),
         phone: phone?.trim() || undefined,
         villageId: village.id,
         villageName: village.name,
-        notes: notes?.trim() || undefined,
+        notes: alignedNotes || undefined,
         userId,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -963,9 +942,10 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
       notes,
       totalAmountOverride
     ) => {
-      const { currentUser, farmers, autoBackupEnabled } = get();
+      const { currentUser, farmers, autoBackupEnabled, language } = get();
       const userId = currentUser?.id || 'local-default';
       const farmer = farmers.find((f) => f.id === farmerId);
+      const alignedNotes = notes ? alignInputForSave(notes, language) : undefined;
 
       const totalAmount =
         totalAmountOverride !== undefined
@@ -983,7 +963,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         remainingAmount: totalAmount,
         status: 'PENDING',
         date: dateString || new Date().toISOString(),
-        notes: notes || undefined,
+        notes: alignedNotes || undefined,
         userId,
         createdAt: new Date().toISOString(),
       };
@@ -1056,9 +1036,10 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     },
 
     addPayment: async (farmerId, amount, method, dateString, notes) => {
-      const { currentUser, farmers, autoBackupEnabled } = get();
+      const { currentUser, farmers, autoBackupEnabled, language } = get();
       const userId = currentUser?.id || 'local-default';
       const farmer = farmers.find((f) => f.id === farmerId);
+      const alignedNotes = notes ? alignInputForSave(notes, language) : undefined;
 
       const newPayment: LocalPayment = {
         id: `pay-${Date.now()}-${Math.random().toString(36).substring(2, 11)}`,
@@ -1068,7 +1049,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         remainingAmount: amount,
         date: dateString || new Date().toISOString(),
         method,
-        notes: notes || undefined,
+        notes: alignedNotes || undefined,
         userId,
         createdAt: new Date().toISOString(),
       };
