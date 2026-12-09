@@ -159,6 +159,7 @@ export default function FarmersList() {
           value={newName}
           onChangeText={setNewName}
           placeholder="जैसे: रामवीर सिंह"
+          placeholderTextColor="#94a3b8"
           style={styles.input}
         />
       </View>
@@ -169,6 +170,7 @@ export default function FarmersList() {
           value={newVillage}
           onChangeText={setNewVillage}
           placeholder="जैसे: रामपुर"
+          placeholderTextColor="#94a3b8"
           style={styles.input}
         />
         {activeVillages.length > 0 ? (
@@ -201,6 +203,7 @@ export default function FarmersList() {
           value={newPhone}
           onChangeText={(val) => setNewPhone(val.replace(/\D/g, ''))}
           placeholder="जैसे: 9876543210"
+          placeholderTextColor="#94a3b8"
           style={styles.input}
         />
       </View>
@@ -211,6 +214,7 @@ export default function FarmersList() {
           value={newNotes}
           onChangeText={setNewNotes}
           placeholder="जैसे: नलकूप के पास"
+          placeholderTextColor="#94a3b8"
           style={styles.input}
         />
       </View>
@@ -474,6 +478,7 @@ export default function FarmersList() {
             value={searchQuery}
             onChangeText={setSearchQuery}
             placeholder={t.searchFarmer}
+            placeholderTextColor="#94a3b8"
             style={styles.searchInput}
           />
           {searchQuery ? (

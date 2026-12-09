@@ -22,7 +22,7 @@ export default function RootLayout() {
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
           <Text style={styles.loadingText}>FarmMitra लोड हो रहा है...</Text>
-          <StatusBar style="auto" />
+          <StatusBar style="dark" />
         </View>
       </SafeAreaProvider>
     );
@@ -31,7 +31,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       {isPinLocked ? <PinLockScreen /> : <Slot />}
-      <StatusBar style="auto" />
+      <StatusBar style="dark" />
     </SafeAreaProvider>
   );
 }

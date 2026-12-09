@@ -44,6 +44,8 @@ export default function Onboarding() {
     activeRates,
     completeOnboarding,
     restoreCloudAccountByPhone,
+    checkCloudPhone,
+    resetCloudBackupPin,
     isOnboarded,
     isInitialized,
   } = useLedgerStore();
@@ -54,12 +56,16 @@ export default function Onboarding() {
   const [operatorName, setOperatorName] = useState('');
   const [businessName, setBusinessName] = useState('');
 
-  // Optional Cloud Restore Modal (only if migrating from another device)
+  // Optional Cloud Restore Modal (for reinstall or moving from another phone)
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [restorePhone, setRestorePhone] = useState('');
   const [restorePin, setRestorePin] = useState('');
   const [restoreLoading, setRestoreLoading] = useState(false);
   const [restoreError, setRestoreError] = useState('');
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotQuestion, setForgotQuestion] = useState('');
+  const [forgotAnswer, setForgotAnswer] = useState('');
+  const [forgotNewPin, setForgotNewPin] = useState('');
 
   const t = translations[language];
 
@@ -106,9 +112,51 @@ export default function Onboarding() {
     router.replace('/(tabs)');
   };
 
+  const handleOpenForgot = async () => {
+    if (restorePhone.replace(/\D/g, '').length < 10) {
+      setRestoreError('Enter your 10-digit mobile number first.');
+      return;
+    }
+    setRestoreError('');
+    setRestoreLoading(true);
+    const check = await checkCloudPhone(restorePhone);
+    setRestoreLoading(false);
+    if (!check.ok || !check.exists) {
+      setRestoreError(check.error || 'No cloud backup found for this mobile number.');
+      return;
+    }
+    setForgotQuestion(check.securityQuestion || 'Security Question');
+    setForgotMode(true);
+  };
+
   const handleRestoreSubmit = async () => {
-    if (restorePhone.trim().length < 10 || restorePin.trim().length !== 4) {
-      setRestoreError('Enter 10-digit mobile number and 4-digit PIN.');
+    if (forgotMode) {
+      if (!forgotAnswer.trim() || forgotNewPin.trim().length !== 4) {
+        setRestoreError('Enter your security answer and a new 4-digit PIN.');
+        return;
+      }
+      setRestoreError('');
+      setRestoreLoading(true);
+      const resetRes = await resetCloudBackupPin(restorePhone, forgotAnswer, forgotNewPin);
+      if (!resetRes.ok) {
+        setRestoreLoading(false);
+        setRestoreError(resetRes.error || 'Security answer did not match.');
+        return;
+      }
+      const res = await restoreCloudAccountByPhone(restorePhone, forgotNewPin);
+      setRestoreLoading(false);
+      if (res.ok) {
+        setShowRestoreModal(false);
+        Alert.alert('Backup Restored', 'PIN reset & your ledger data has been restored!');
+        router.replace('/(tabs)');
+      } else {
+        setRestoreError(res.error || 'Could not restore backup.');
+      }
+      return;
+    }
+
+    if (restorePhone.replace(/\D/g, '').length < 10 || restorePin.trim().length !== 4) {
+      setRestoreError('Enter 10-digit mobile number and 4-digit Backup PIN.');
       return;
     }
     setRestoreError('');
@@ -132,7 +180,7 @@ export default function Onboarding() {
       >
         <View style={[styles.shell, isTablet && styles.shellTablet]}>
           <View style={styles.header}>
-            <Text style={styles.brandTitle}>ðŸŒ¾ FarmMitra</Text>
+            <Text style={styles.brandTitle}>🌾 FarmMitra</Text>
             <Text style={styles.brandSubtitle}>{t.onboardingSub}</Text>
             <View style={styles.stepIndicatorRow}>
               {[1, 2, 3].map((s) => (
@@ -147,7 +195,7 @@ export default function Onboarding() {
           <View style={styles.content}>
             {step === 1 && (
               <View style={styles.stepContainer}>
-                <Text style={styles.stepTitle}>Select Language / à¤­à¤¾à¤·à¤¾ à¤šà¥à¤¨à¥‡à¤‚</Text>
+                <Text style={styles.stepTitle}>Select Language / भाषा चुनें</Text>
 
                 <View style={isTablet ? styles.tabletGrid : undefined}>
                   <TouchableOpacity
@@ -170,8 +218,8 @@ export default function Onboarding() {
                     ]}
                     onPress={() => handleLanguageSelect('hindi')}
                   >
-                    <Text style={styles.langName}>à¤¹à¤¿à¤¨à¥à¤¦à¥€ (Hindi)</Text>
-                    <Text style={styles.langSample}>"à¤¨à¤ˆ à¤à¤‚à¤Ÿà¥à¤°à¥€ à¤œà¥‹à¥œà¥‡à¤‚", "à¤ªà¥ˆà¤¸à¥‡ à¤®à¤¿à¤²à¥‡"</Text>
+                    <Text style={styles.langName}>हिन्दी (Hindi)</Text>
+                    <Text style={styles.langSample}>"नई एंट्री जोड़ें", "पैसे मिले"</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -189,11 +237,15 @@ export default function Onboarding() {
 
                 <TouchableOpacity
                   style={styles.restoreLinkBtn}
-                  onPress={() => setShowRestoreModal(true)}
+                  onPress={() => {
+                    setForgotMode(false);
+                    setRestoreError('');
+                    setShowRestoreModal(true);
+                  }}
                 >
                   <CloudDownload size={15} color={theme.colors.primary} />
                   <Text style={styles.restoreLinkText}>
-                    Restore existing Cloud Backup (Optional)
+                    Reinstalled? Restore Cloud Backup (Optional)
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -273,7 +325,7 @@ export default function Onboarding() {
                               >
                                 <Text style={styles.qtyText}>-</Text>
                               </TouchableOpacity>
-                              <Text style={styles.rateVal}>â‚¹{item.rate}</Text>
+                              <Text style={styles.rateVal}>₹{item.rate}</Text>
                               <TouchableOpacity
                                 style={styles.qtyBtn}
                                 onPress={() => handleRateChange(item.name, 50)}
@@ -288,24 +340,34 @@ export default function Onboarding() {
 
                   <View style={[styles.profileBox, isTablet && { flex: 0.9 }]}>
                     <Text style={styles.profileBoxTitle}>
-                      {language === 'hindi' ? 'à¤–à¤¾à¤¤à¤¾ à¤µà¤¿à¤µà¤°à¤£ (à¤µà¥ˆà¤•à¤²à¥à¤ªà¤¿à¤•)' : 'Ledger Details (Optional)'}
+                      {language === 'hindi' ? 'खाता विवरण (वैकल्पिक)' : 'Ledger Details (Optional)'}
+                    </Text>
+
+                    <Text style={styles.fieldLabel}>
+                      {language === 'hindi' ? 'व्यवसाय का नाम' : 'Business / Khata Name'}
                     </Text>
                     <TextInput
                       value={businessName}
                       onChangeText={setBusinessName}
                       placeholder={
                         language === 'hindi'
-                          ? 'à¤µà¥à¤¯à¤µà¤¸à¤¾à¤¯ à¤•à¤¾ à¤¨à¤¾à¤® (à¤œà¥ˆà¤¸à¥‡: à¤°à¤¾à¤®à¥‚ à¤•à¥ƒà¤·à¤¿ à¤¸à¥‡à¤µà¤¾)'
-                          : 'Business Name (e.g. Ramu Agri Services)'
+                          ? 'उदा: रामू कृषि सेवा'
+                          : 'e.g. Ramu Agri Services'
                       }
+                      placeholderTextColor="#94a3b8"
                       style={styles.input}
                     />
+
+                    <Text style={styles.fieldLabel}>
+                      {language === 'hindi' ? 'आपका नाम' : 'Your Name'}
+                    </Text>
                     <TextInput
                       value={operatorName}
                       onChangeText={setOperatorName}
                       placeholder={
-                        language === 'hindi' ? 'à¤†à¤ªà¤•à¤¾ à¤¨à¤¾à¤® (à¤µà¥ˆà¤•à¤²à¥à¤ªà¤¿à¤•)' : 'Your Name (Optional)'
+                        language === 'hindi' ? 'उदा: रामवीर सिंह' : 'e.g. Ramveer Singh'
                       }
+                      placeholderTextColor="#94a3b8"
                       style={styles.input}
                     />
                   </View>
@@ -341,7 +403,7 @@ export default function Onboarding() {
               </View>
             ) : (
               <Text style={styles.footerInfo}>
-                ðŸ›¡ï¸ Offline-First â€¢ Saved on Phone/Tablet â€¢ No Login Required
+                🛡️ Offline-First • Saved on Phone/Tablet • No Login Required
               </Text>
             )}
           </View>
@@ -358,39 +420,91 @@ export default function Onboarding() {
         <View style={styles.modalBg}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Restore Cloud Backup</Text>
+              <Text style={styles.modalTitle}>
+                {forgotMode ? 'Reset Backup PIN' : 'Restore Cloud Backup'}
+              </Text>
               <TouchableOpacity onPress={() => setShowRestoreModal(false)}>
                 <X size={20} color="#64748b" />
               </TouchableOpacity>
             </View>
             <Text style={styles.modalDesc}>
-              Only use this if you previously backed up an account with a mobile number and PIN.
+              {forgotMode
+                ? `Security Question: ${forgotQuestion}`
+                : 'Enter the mobile number and 4-digit Backup PIN you linked in Settings.'}
             </Text>
             {restoreError ? <Text style={styles.errorText}>{restoreError}</Text> : null}
+
             <TextInput
               value={restorePhone}
               onChangeText={(v) => setRestorePhone(v.replace(/\D/g, ''))}
               placeholder="10-digit Mobile Number"
+              placeholderTextColor="#94a3b8"
               keyboardType="numeric"
               maxLength={10}
+              editable={!forgotMode}
               style={styles.input}
             />
-            <TextInput
-              value={restorePin}
-              onChangeText={(v) => setRestorePin(v.replace(/\D/g, ''))}
-              placeholder="4-digit PIN"
-              keyboardType="numeric"
-              maxLength={4}
-              secureTextEntry
-              style={styles.input}
-            />
+
+            {forgotMode ? (
+              <>
+                <TextInput
+                  value={forgotAnswer}
+                  onChangeText={setForgotAnswer}
+                  placeholder="Security Answer"
+                  placeholderTextColor="#94a3b8"
+                  style={styles.input}
+                />
+                <TextInput
+                  value={forgotNewPin}
+                  onChangeText={(v) => setForgotNewPin(v.replace(/\D/g, ''))}
+                  placeholder="New 4-digit Backup PIN"
+                  placeholderTextColor="#94a3b8"
+                  keyboardType="numeric"
+                  maxLength={4}
+                  secureTextEntry
+                  style={styles.input}
+                />
+              </>
+            ) : (
+              <TextInput
+                value={restorePin}
+                onChangeText={(v) => setRestorePin(v.replace(/\D/g, ''))}
+                placeholder="4-digit Backup PIN"
+                placeholderTextColor="#94a3b8"
+                keyboardType="numeric"
+                maxLength={4}
+                secureTextEntry
+                style={styles.input}
+              />
+            )}
+
             <TouchableOpacity
-              style={styles.nextBtn}
+              style={styles.modalSubmitBtn}
               onPress={handleRestoreSubmit}
               disabled={restoreLoading}
             >
               <Text style={styles.nextBtnText}>
-                {restoreLoading ? 'Restoring...' : 'Restore My Data'}
+                {restoreLoading
+                  ? 'Please wait...'
+                  : forgotMode
+                    ? 'Reset PIN & Restore Data'
+                    : 'Restore My Data'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.forgotLinkBtn}
+              onPress={() => {
+                if (forgotMode) {
+                  setForgotMode(false);
+                  setRestoreError('');
+                } else {
+                  handleOpenForgot();
+                }
+              }}
+            >
+              <Text style={styles.forgotLinkText}>
+                {forgotMode ? 'Back to Backup PIN' : 'Forgot Backup PIN?'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -589,7 +703,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#ffffff',
     borderWidth: 1,
     borderColor: '#e2e8f0',
     borderRadius: 16,
@@ -615,7 +729,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#f1f5f9',
     borderWidth: 1,
     borderColor: '#cbd5e1',
     alignItems: 'center',
@@ -634,12 +748,12 @@ const styles = StyleSheet.create({
     color: '#0f172a',
   },
   profileBox: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#ffffff',
     borderWidth: 1,
     borderColor: '#e2e8f0',
     borderRadius: 18,
     padding: 14,
-    gap: 10,
+    gap: 8,
     marginTop: 4,
   },
   profileBoxTitle: {
@@ -647,9 +761,16 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#475569',
     textTransform: 'uppercase',
+    marginBottom: 2,
+  },
+  fieldLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#475569',
+    marginTop: 2,
   },
   input: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#f8fafc',
     borderWidth: 1,
     borderColor: '#cbd5e1',
     borderRadius: 12,
@@ -684,6 +805,13 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingVertical: 14,
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalSubmitBtn: {
+    backgroundColor: theme.colors.primary,
+    borderRadius: 14,
+    paddingVertical: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -736,5 +864,13 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#dc2626',
   },
+  forgotLinkBtn: {
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  forgotLinkText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: theme.colors.primary,
+  },
 });
-

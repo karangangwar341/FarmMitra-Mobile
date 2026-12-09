@@ -25,6 +25,7 @@ export interface UserSession {
   pinHash?: string;
   securityQuestion?: string;
   securityAnswerHash?: string;
+  isCloudLinked?: boolean;
 }
 
 export interface ServiceRateConfig {
@@ -148,6 +149,14 @@ interface LedgerState {
   syncWithCloud: () => Promise<boolean>;
   backupFullSnapshot: () => Promise<boolean>;
   fetchDataFromCloud: (userId: string) => Promise<boolean>;
+  checkCloudPhone: (phone: string) => Promise<{ ok: boolean; exists?: boolean; securityQuestion?: string; error?: string }>;
+  linkCloudBackupAccount: (params: {
+    phone: string;
+    pin: string;
+    securityQuestion?: string;
+    securityAnswer?: string;
+  }) => Promise<{ ok: boolean; mode?: 'created' | 'merged'; error?: string }>;
+  resetCloudBackupPin: (phone: string, securityAnswer: string, newPin: string) => Promise<{ ok: boolean; error?: string }>;
   restoreCloudAccountByPhone: (phone: string, pin: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
@@ -893,6 +902,164 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
       }
     },
 
+    checkCloudPhone: async (phone: string) => {
+      if (get().isOffline) {
+        return { ok: false, error: 'Internet connection required to check cloud account.' };
+      }
+      const cleanPhone = phone.replace(/\D/g, '');
+      if (cleanPhone.length < 10) {
+        return { ok: false, error: 'Enter a valid 10-digit mobile number.' };
+      }
+      try {
+        const res = await fetch(`${BACKEND_URL}/api/auth/check-phone`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: cleanPhone }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'Could not verify phone number.' };
+        }
+        return { ok: true, exists: Boolean(data.exists), securityQuestion: data.securityQuestion };
+      } catch (err: any) {
+        return { ok: false, error: err?.message || 'Network error.' };
+      }
+    },
+
+    linkCloudBackupAccount: async ({ phone, pin, securityQuestion, securityAnswer }) => {
+      if (get().isOffline) {
+        return { ok: false, error: 'Internet connection is required to link a cloud backup account.' };
+      }
+      const cleanPhone = phone.replace(/\D/g, '');
+      if (cleanPhone.length < 10 || pin.trim().length !== 4) {
+        return { ok: false, error: 'Enter a 10-digit phone number and 4-digit Backup PIN.' };
+      }
+
+      try {
+        const checkRes = await fetch(`${BACKEND_URL}/api/auth/check-phone`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: cleanPhone }),
+        });
+        const checkData = await checkRes.json();
+        if (!checkRes.ok) {
+          return { ok: false, error: checkData.error || 'Failed to check mobile number.' };
+        }
+
+        const existingSession = get().currentUser;
+        let serverUser: any = null;
+        let mode: 'created' | 'merged' = 'created';
+
+        if (!checkData.exists) {
+          if (!securityAnswer || !securityAnswer.trim()) {
+            return { ok: false, error: 'Please enter a security answer for backup recovery.' };
+          }
+          const setupRes = await fetch(`${BACKEND_URL}/api/auth/setup-pin`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              phone: cleanPhone,
+              pin: pin.trim(),
+              name: existingSession?.name || 'Mitra Operator',
+              businessName: existingSession?.businessName || 'मेरा खेती खाता',
+              securityQuestion: securityQuestion || "What was your first school name?",
+              securityAnswer: securityAnswer.trim(),
+            }),
+          });
+          const setupData = await setupRes.json();
+          if (!setupRes.ok || !setupData.user) {
+            return { ok: false, error: setupData.error || 'Failed to create cloud backup account.' };
+          }
+          serverUser = setupData.user;
+          mode = 'created';
+        } else {
+          const loginRes = await fetch(`${BACKEND_URL}/api/auth/login-pin`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ phone: cleanPhone, pin: pin.trim() }),
+          });
+          const loginData = await loginRes.json();
+          if (!loginRes.ok || !loginData.user) {
+            return { ok: false, error: loginData.error || 'Incorrect Backup PIN for this number.' };
+          }
+          serverUser = loginData.user;
+          mode = 'merged';
+        }
+
+        const cloudUserId = serverUser.id as string;
+        const updatedSession: UserSession = {
+          id: cloudUserId,
+          phone: cleanPhone,
+          name: existingSession?.name || serverUser.name || 'Mitra Operator',
+          businessName: existingSession?.businessName || serverUser.businessName || 'मेरा खेती खाता',
+          language: existingSession?.language || (serverUser.language as Language) || get().language,
+          pinEnabled: existingSession?.pinEnabled ?? false,
+          pinHash: existingSession?.pinHash,
+          securityQuestion: existingSession?.securityQuestion || securityQuestion,
+          securityAnswerHash: existingSession?.securityAnswerHash,
+          isCloudLinked: true,
+        };
+
+        // Re-tag local records with the permanent cloud userId
+        const { villages, farmers, entries, payments, allocations } = get();
+        const retaggedVillages = villages.map((v) => ({ ...v, userId: cloudUserId }));
+        const retaggedFarmers = farmers.map((f) => ({ ...f, userId: cloudUserId }));
+        const retaggedEntries = entries.map((e) => ({ ...e, userId: cloudUserId }));
+        const retaggedPayments = payments.map((p) => ({ ...p, userId: cloudUserId }));
+
+        await localDB.syncCloudData({
+          villages: retaggedVillages,
+          farmers: retaggedFarmers,
+          entries: retaggedEntries,
+          payments: retaggedPayments,
+          allocations,
+        });
+        await localDB.saveSetting('currentUser', updatedSession);
+
+        set({
+          currentUser: updatedSession,
+          villages: retaggedVillages,
+          farmers: retaggedFarmers,
+          entries: retaggedEntries,
+          payments: retaggedPayments,
+        });
+
+        // Push local records to cloud and if merging an existing cloud account, pull any extra records
+        await get().backupFullSnapshot();
+        if (mode === 'merged') {
+          await get().fetchDataFromCloud(cloudUserId);
+        }
+
+        return { ok: true, mode };
+      } catch (err: any) {
+        return { ok: false, error: err?.message || 'Network error while linking cloud backup.' };
+      }
+    },
+
+    resetCloudBackupPin: async (phone: string, securityAnswer: string, newPin: string) => {
+      if (get().isOffline) {
+        return { ok: false, error: 'Internet connection is required to reset cloud Backup PIN.' };
+      }
+      try {
+        const res = await fetch(`${BACKEND_URL}/api/auth/reset-pin`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone: phone.replace(/\D/g, ''),
+            securityAnswer: securityAnswer.trim(),
+            newPin: newPin.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'Could not reset Backup PIN.' };
+        }
+        return { ok: true };
+      } catch (err: any) {
+        return { ok: false, error: err?.message || 'Network error.' };
+      }
+    },
+
     restoreCloudAccountByPhone: async (phone: string, pin: string) => {
       if (get().isOffline) {
         return { ok: false, error: 'Internet connection is required to restore cloud backup.' };
@@ -901,7 +1068,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         const response = await fetch(`${BACKEND_URL}/api/auth/login-pin`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phone: phone.trim(), pin: pin.trim() }),
+          body: JSON.stringify({ phone: phone.replace(/\D/g, ''), pin: pin.trim() }),
         });
         const data = await response.json();
         if (!response.ok || !data.user) {
@@ -914,8 +1081,9 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
           name: data.user.name || 'Mitra Operator',
           businessName: data.user.businessName || 'मेरा खेती खाता',
           language: (data.user.language as Language) || get().language,
-          pinEnabled: false, // Keep PIN optional on device even after cloud restore
-          pinHash: data.user.pinHash,
+          pinEnabled: false, // Keep App Lock PIN optional on device even after cloud restore
+          pinHash: undefined,
+          isCloudLinked: true,
         };
 
         await localDB.saveSetting('currentUser', restoredSession);

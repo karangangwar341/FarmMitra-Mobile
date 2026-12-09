@@ -182,6 +182,7 @@ export default function PinLockScreen() {
                 value={answer}
                 onChangeText={setAnswer}
                 placeholder="Your Security Answer"
+                placeholderTextColor="#94a3b8"
                 style={styles.input}
               />
 
@@ -190,6 +191,7 @@ export default function PinLockScreen() {
                   value={newPin}
                   onChangeText={(v) => setNewPin(v.replace(/\D/g, ''))}
                   placeholder="New 4-digit PIN"
+                  placeholderTextColor="#94a3b8"
                   keyboardType="numeric"
                   maxLength={4}
                   secureTextEntry
@@ -199,6 +201,7 @@ export default function PinLockScreen() {
                   value={confirmPin}
                   onChangeText={(v) => setConfirmPin(v.replace(/\D/g, ''))}
                   placeholder="Confirm PIN"
+                  placeholderTextColor="#94a3b8"
                   keyboardType="numeric"
                   maxLength={4}
                   secureTextEntry

@@ -26,6 +26,7 @@ import {
   ShieldCheck,
   User,
   CloudDownload,
+  CloudUpload,
   X,
   HardDrive,
 } from 'lucide-react-native';
@@ -62,6 +63,9 @@ export default function Settings() {
     enablePin,
     disablePin,
     lockApp,
+    checkCloudPhone,
+    linkCloudBackupAccount,
+    resetCloudBackupPin,
     restoreCloudAccountByPhone,
   } = useLedgerStore();
 
@@ -92,6 +96,20 @@ export default function Settings() {
   const [restorePin, setRestorePin] = useState('');
   const [restoreError, setRestoreError] = useState('');
   const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreForgotMode, setRestoreForgotMode] = useState(false);
+  const [restoreForgotQuestion, setRestoreForgotQuestion] = useState('');
+  const [restoreForgotAnswer, setRestoreForgotAnswer] = useState('');
+  const [restoreForgotNewPin, setRestoreForgotNewPin] = useState('');
+
+  // Optional Link Cloud Backup Account modal (for reinstall / new phone recovery)
+  const [showLinkModal, setShowLinkModal] = useState(false);
+  const [linkStep, setLinkStep] = useState<'phone' | 'create' | 'existing'>('phone');
+  const [linkPhone, setLinkPhone] = useState('');
+  const [linkPin, setLinkPin] = useState('');
+  const [linkQuestion, setLinkQuestion] = useState(SECURITY_QUESTIONS[1]);
+  const [linkAnswer, setLinkAnswer] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const [linkBusy, setLinkBusy] = useState(false);
 
   useEffect(() => {
     setRates(activeRates);
@@ -194,9 +212,104 @@ export default function Settings() {
     Alert.alert('PIN Enabled', 'App Lock PIN is now active for future app launches.');
   };
 
+  const handleCheckLinkPhone = async () => {
+    const clean = linkPhone.replace(/\D/g, '');
+    if (clean.length < 10) {
+      setLinkError('Enter a valid 10-digit mobile number.');
+      return;
+    }
+    setLinkError('');
+    setLinkBusy(true);
+    const res = await checkCloudPhone(clean);
+    setLinkBusy(false);
+    if (!res.ok) {
+      setLinkError(res.error || 'Could not verify mobile number.');
+      return;
+    }
+    setLinkPin('');
+    setLinkAnswer('');
+    setLinkStep(res.exists ? 'existing' : 'create');
+  };
+
+  const handleCompleteLinkAccount = async () => {
+    if (linkPin.trim().length !== 4) {
+      setLinkError('Enter a 4-digit Backup PIN.');
+      return;
+    }
+    if (linkStep === 'create' && !linkAnswer.trim()) {
+      setLinkError('Enter a recovery answer in case you forget your Backup PIN.');
+      return;
+    }
+    setLinkError('');
+    setLinkBusy(true);
+    const res = await linkCloudBackupAccount({
+      phone: linkPhone,
+      pin: linkPin,
+      securityQuestion: linkQuestion,
+      securityAnswer: linkAnswer,
+    });
+    setLinkBusy(false);
+    if (res.ok) {
+      setShowLinkModal(false);
+      Alert.alert(
+        'Cloud Backup Linked!',
+        res.mode === 'created'
+          ? 'Your offline data is now backed up under this phone number. You can restore it anytime after reinstalling!'
+          : 'Your device is now linked & merged with your cloud backup!'
+      );
+    } else {
+      setLinkError(res.error || 'Could not link backup account.');
+    }
+  };
+
+  const handleOpenRestoreForgot = async () => {
+    if (restorePhone.replace(/\D/g, '').length < 10) {
+      setRestoreError('Enter your 10-digit mobile number first.');
+      return;
+    }
+    setRestoreError('');
+    setRestoreBusy(true);
+    const res = await checkCloudPhone(restorePhone);
+    setRestoreBusy(false);
+    if (!res.ok || !res.exists) {
+      setRestoreError(res.error || 'No cloud backup found for this mobile number.');
+      return;
+    }
+    setRestoreForgotQuestion(res.securityQuestion || 'Security Question');
+    setRestoreForgotMode(true);
+  };
+
   const handleRestoreBackup = async () => {
-    if (restorePhone.trim().length < 10 || restorePin.trim().length !== 4) {
-      setRestoreError('Enter 10-digit phone and 4-digit PIN.');
+    if (restoreForgotMode) {
+      if (!restoreForgotAnswer.trim() || restoreForgotNewPin.trim().length !== 4) {
+        setRestoreError('Enter your security answer and new 4-digit Backup PIN.');
+        return;
+      }
+      setRestoreError('');
+      setRestoreBusy(true);
+      const resetRes = await resetCloudBackupPin(
+        restorePhone,
+        restoreForgotAnswer,
+        restoreForgotNewPin
+      );
+      if (!resetRes.ok) {
+        setRestoreBusy(false);
+        setRestoreError(resetRes.error || 'Security answer did not match.');
+        return;
+      }
+      const res = await restoreCloudAccountByPhone(restorePhone, restoreForgotNewPin);
+      setRestoreBusy(false);
+      if (res.ok) {
+        setShowRestoreModal(false);
+        Alert.alert('Restored', 'Backup PIN reset & cloud data restored to this device.');
+      } else {
+        setRestoreError(res.error || 'Restore failed.');
+      }
+      return;
+    }
+
+    if (restorePhone.replace(/\D/g, '').length < 10 || restorePin.trim().length !== 4) {
+      setRestoreError('Enter 10-digit phone and 4-digit Backup PIN.');
       return;
     }
     setRestoreError('');
@@ -236,6 +349,7 @@ export default function Settings() {
             value={businessInput}
             onChangeText={setBusinessInput}
             placeholder="मेरा खेती खाता"
+            placeholderTextColor="#94a3b8"
             style={styles.textInput}
           />
           <Text style={styles.inputLabel}>Operator Name</Text>
@@ -243,6 +357,7 @@ export default function Settings() {
             value={nameInput}
             onChangeText={setNameInput}
             placeholder="Mitra Operator"
+            placeholderTextColor="#94a3b8"
             style={styles.textInput}
           />
           <Text style={styles.inputLabel}>Phone Number (Optional)</Text>
@@ -250,6 +365,7 @@ export default function Settings() {
             value={phoneInput}
             onChangeText={(v) => setPhoneInput(v.replace(/\D/g, ''))}
             placeholder="9876543210"
+            placeholderTextColor="#94a3b8"
             keyboardType="numeric"
             maxLength={10}
             style={styles.textInput}
@@ -429,6 +545,44 @@ export default function Settings() {
         </Text>
       </View>
 
+      {/* Reinstall & Cross-Device Backup Account */}
+      {currentUser?.isCloudLinked && currentUser?.phone ? (
+        <View style={styles.cloudLinkedBox}>
+          <ShieldCheck size={16} color="#15803d" />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.cloudLinkedTitle}>
+              Backup Linked: +91 {currentUser.phone}
+            </Text>
+            <Text style={styles.cloudLinkedSub}>
+              If you reinstall or switch phones, restore using this number & your Backup PIN.
+            </Text>
+          </View>
+        </View>
+      ) : (
+        <View style={styles.cloudLinkPrompt}>
+          <Text style={styles.cloudLinkPromptTitle}>
+            Reinstall Recovery Not Linked Yet
+          </Text>
+          <Text style={styles.cloudLinkPromptSub}>
+            Create/link a Backup Phone + 4-digit Backup PIN so you can recover all farmers & entries if you reinstall or change devices.
+          </Text>
+          <TouchableOpacity
+            style={styles.linkAccountBtn}
+            onPress={() => {
+              setLinkPhone(currentUser?.phone || '');
+              setLinkPin('');
+              setLinkAnswer('');
+              setLinkError('');
+              setLinkStep('phone');
+              setShowLinkModal(true);
+            }}
+          >
+            <CloudUpload size={15} color="#ffffff" />
+            <Text style={styles.linkAccountBtnText}>Create / Link Cloud Backup Account</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       <TouchableOpacity
         style={styles.syncBtn}
         onPress={handleManualSync}
@@ -442,7 +596,11 @@ export default function Settings() {
 
       <TouchableOpacity
         style={styles.restoreSecondaryBtn}
-        onPress={() => setShowRestoreModal(true)}
+        onPress={() => {
+          setRestoreForgotMode(false);
+          setRestoreError('');
+          setShowRestoreModal(true);
+        }}
       >
         <CloudDownload size={14} color="#475569" />
         <Text style={styles.restoreSecondaryText}>Restore Backup from Another Device</Text>
@@ -567,6 +725,7 @@ export default function Settings() {
               value={newPin}
               onChangeText={(v) => setNewPin(v.replace(/\D/g, ''))}
               placeholder="Enter 4-digit PIN"
+              placeholderTextColor="#94a3b8"
               keyboardType="numeric"
               maxLength={4}
               secureTextEntry
@@ -576,6 +735,7 @@ export default function Settings() {
               value={confirmPin}
               onChangeText={(v) => setConfirmPin(v.replace(/\D/g, ''))}
               placeholder="Confirm 4-digit PIN"
+              placeholderTextColor="#94a3b8"
               keyboardType="numeric"
               maxLength={4}
               secureTextEntry
@@ -603,6 +763,7 @@ export default function Settings() {
               value={secAnswer}
               onChangeText={setSecAnswer}
               placeholder="Recovery Answer (Optional)"
+              placeholderTextColor="#94a3b8"
               style={styles.textInput}
             />
 
@@ -610,6 +771,123 @@ export default function Settings() {
               <Check size={16} color="#ffffff" />
               <Text style={styles.saveRatesText}>Enable PIN Lock</Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Link / Create Cloud Backup Account Modal */}
+      <Modal
+        visible={showLinkModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowLinkModal(false)}
+      >
+        <View style={styles.modalBg}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>
+                {linkStep === 'phone'
+                  ? 'Link Cloud Backup Account'
+                  : linkStep === 'create'
+                    ? 'Create Backup PIN'
+                    : 'Verify Existing Backup'}
+              </Text>
+              <TouchableOpacity onPress={() => setShowLinkModal(false)}>
+                <X size={20} color="#64748b" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.switchSub}>
+              {linkStep === 'phone'
+                ? 'Enter your 10-digit mobile number. Your app stays open without login, and your data is safely backed up for reinstall recovery.'
+                : linkStep === 'create'
+                  ? 'Set a 4-digit Backup PIN and recovery question to restore your data on any phone.'
+                  : 'A cloud backup already exists for this phone. Enter its 4-digit Backup PIN to merge and sync.'}
+            </Text>
+
+            {linkError ? <Text style={styles.errorText}>{linkError}</Text> : null}
+
+            {linkStep === 'phone' ? (
+              <>
+                <TextInput
+                  value={linkPhone}
+                  onChangeText={(v) => setLinkPhone(v.replace(/\D/g, ''))}
+                  placeholder="10-digit Mobile Number"
+                  placeholderTextColor="#94a3b8"
+                  keyboardType="numeric"
+                  maxLength={10}
+                  style={styles.textInput}
+                />
+                <TouchableOpacity
+                  style={styles.saveRatesBtn}
+                  onPress={handleCheckLinkPhone}
+                  disabled={linkBusy}
+                >
+                  <Text style={styles.saveRatesText}>
+                    {linkBusy ? 'Checking...' : 'Continue'}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <TextInput
+                  value={linkPin}
+                  onChangeText={(v) => setLinkPin(v.replace(/\D/g, ''))}
+                  placeholder="4-digit Backup PIN"
+                  placeholderTextColor="#94a3b8"
+                  keyboardType="numeric"
+                  maxLength={4}
+                  secureTextEntry
+                  style={styles.textInput}
+                />
+
+                {linkStep === 'create' && (
+                  <>
+                    <Text style={styles.inputLabel}>Recovery Question</Text>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      style={{ maxHeight: 40 }}
+                    >
+                      {SECURITY_QUESTIONS.map((q) => (
+                        <TouchableOpacity
+                          key={q}
+                          onPress={() => setLinkQuestion(q)}
+                          style={[styles.qChip, linkQuestion === q && styles.qChipActive]}
+                        >
+                          <Text
+                            style={[
+                              styles.qChipText,
+                              linkQuestion === q && styles.qChipTextActive,
+                            ]}
+                          >
+                            {q}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                    <TextInput
+                      value={linkAnswer}
+                      onChangeText={setLinkAnswer}
+                      placeholder="Your Recovery Answer"
+                      placeholderTextColor="#94a3b8"
+                      style={styles.textInput}
+                    />
+                  </>
+                )}
+
+                <TouchableOpacity
+                  style={styles.saveRatesBtn}
+                  onPress={handleCompleteLinkAccount}
+                  disabled={linkBusy}
+                >
+                  <Check size={16} color="#ffffff" />
+                  <Text style={styles.saveRatesText}>
+                    {linkBusy ? 'Backing up...' : 'Save & Backup Now'}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            )}
           </View>
         </View>
       </Modal>
@@ -624,39 +902,87 @@ export default function Settings() {
         <View style={styles.modalBg}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Restore Backup from Cloud</Text>
+              <Text style={styles.modalTitle}>
+                {restoreForgotMode ? 'Reset Backup PIN' : 'Restore Backup from Cloud'}
+              </Text>
               <TouchableOpacity onPress={() => setShowRestoreModal(false)}>
                 <X size={20} color="#64748b" />
               </TouchableOpacity>
             </View>
             <Text style={styles.switchSub}>
-              Enter the mobile number and PIN from your previous FarmMitra cloud account.
+              {restoreForgotMode
+                ? `Security Question: ${restoreForgotQuestion}`
+                : 'Enter the mobile number and 4-digit Backup PIN from your previous FarmMitra cloud backup.'}
             </Text>
             {restoreError ? <Text style={styles.errorText}>{restoreError}</Text> : null}
             <TextInput
               value={restorePhone}
               onChangeText={(v) => setRestorePhone(v.replace(/\D/g, ''))}
               placeholder="10-digit Mobile Number"
+              placeholderTextColor="#94a3b8"
               keyboardType="numeric"
               maxLength={10}
+              editable={!restoreForgotMode}
               style={styles.textInput}
             />
-            <TextInput
-              value={restorePin}
-              onChangeText={(v) => setRestorePin(v.replace(/\D/g, ''))}
-              placeholder="4-digit PIN"
-              keyboardType="numeric"
-              maxLength={4}
-              secureTextEntry
-              style={styles.textInput}
-            />
+            {restoreForgotMode ? (
+              <>
+                <TextInput
+                  value={restoreForgotAnswer}
+                  onChangeText={setRestoreForgotAnswer}
+                  placeholder="Security Answer"
+                  placeholderTextColor="#94a3b8"
+                  style={styles.textInput}
+                />
+                <TextInput
+                  value={restoreForgotNewPin}
+                  onChangeText={(v) => setRestoreForgotNewPin(v.replace(/\D/g, ''))}
+                  placeholder="New 4-digit Backup PIN"
+                  placeholderTextColor="#94a3b8"
+                  keyboardType="numeric"
+                  maxLength={4}
+                  secureTextEntry
+                  style={styles.textInput}
+                />
+              </>
+            ) : (
+              <TextInput
+                value={restorePin}
+                onChangeText={(v) => setRestorePin(v.replace(/\D/g, ''))}
+                placeholder="4-digit Backup PIN"
+                placeholderTextColor="#94a3b8"
+                keyboardType="numeric"
+                maxLength={4}
+                secureTextEntry
+                style={styles.textInput}
+              />
+            )}
             <TouchableOpacity
               style={styles.saveRatesBtn}
               onPress={handleRestoreBackup}
               disabled={restoreBusy}
             >
               <Text style={styles.saveRatesText}>
-                {restoreBusy ? 'Restoring...' : 'Restore Data to Device'}
+                {restoreBusy
+                  ? 'Restoring...'
+                  : restoreForgotMode
+                    ? 'Reset PIN & Restore'
+                    : 'Restore Data to Device'}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.forgotLinkBtn}
+              onPress={() => {
+                if (restoreForgotMode) {
+                  setRestoreForgotMode(false);
+                  setRestoreError('');
+                } else {
+                  handleOpenRestoreForgot();
+                }
+              }}
+            >
+              <Text style={styles.editLinkText}>
+                {restoreForgotMode ? 'Back to Backup PIN' : 'Forgot Backup PIN?'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -1089,5 +1415,64 @@ const styles = StyleSheet.create({
   },
   qChipTextActive: {
     color: '#ffffff',
+  },
+  cloudLinkedBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#dcfce7',
+    borderWidth: 1,
+    borderColor: '#86efac',
+    borderRadius: 12,
+    padding: 12,
+    marginTop: 10,
+  },
+  cloudLinkedTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#15803d',
+  },
+  cloudLinkedSub: {
+    fontSize: 11,
+    color: '#166534',
+    marginTop: 2,
+  },
+  cloudLinkPrompt: {
+    backgroundColor: '#fffbeb',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    borderRadius: 12,
+    padding: 12,
+    marginTop: 10,
+    gap: 6,
+  },
+  cloudLinkPromptTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#92400e',
+  },
+  cloudLinkPromptSub: {
+    fontSize: 11,
+    color: '#78350f',
+    lineHeight: 16,
+  },
+  linkAccountBtn: {
+    marginTop: 4,
+    backgroundColor: theme.colors.primary,
+    borderRadius: 10,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  linkAccountBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  forgotLinkBtn: {
+    alignItems: 'center',
+    paddingVertical: 6,
   },
 });

@@ -172,6 +172,7 @@ export default function AddServiceEntryPage() {
             value={searchQuery}
             onChangeText={setSearchQuery}
             placeholder={t.searchFarmer}
+            placeholderTextColor="#94a3b8"
             style={styles.searchInput}
           />
           {searchQuery ? (
@@ -344,6 +345,7 @@ export default function AddServiceEntryPage() {
                       value={manualAmount}
                       onChangeText={setManualAmount}
                       placeholder="0"
+                      placeholderTextColor="#94a3b8"
                       style={styles.amountInput}
                     />
                   </View>
@@ -452,6 +454,7 @@ export default function AddServiceEntryPage() {
                       ? 'रिमार्क / कारण लिखें (उदा. पुराना भाड़ा, खाद, आदि)...'
                       : 'वैकल्पिक नोट...'
                   }
+                  placeholderTextColor="#94a3b8"
                   style={styles.notesArea}
                   multiline
                   numberOfLines={2}
@@ -562,6 +565,7 @@ export default function AddServiceEntryPage() {
                 value={manualAmount}
                 onChangeText={setManualAmount}
                 placeholder="0"
+                placeholderTextColor="#94a3b8"
                 style={styles.amountInput}
               />
             </View>
@@ -719,6 +723,7 @@ export default function AddServiceEntryPage() {
                       ? 'रिमार्क / कारण लिखें (उदा. पुराना भाड़ा, खाद, आदि)...'
                       : 'वैकल्पिक नोट...'
                   }
+                  placeholderTextColor="#94a3b8"
                   style={styles.notesArea}
                   multiline
                   numberOfLines={3}

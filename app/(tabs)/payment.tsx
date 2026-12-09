@@ -141,6 +141,7 @@ export default function AddPayment() {
               value={searchQuery}
               onChangeText={setSearchQuery}
               placeholder={t.searchFarmer}
+              placeholderTextColor="#94a3b8"
               style={styles.searchInput}
             />
           </View>
@@ -221,6 +222,7 @@ export default function AddPayment() {
         value={notes}
         onChangeText={setNotes}
         placeholder="भुगतान नोट (वैकल्पिक)"
+        placeholderTextColor="#94a3b8"
         style={styles.notesInput}
       />
     </View>
@@ -236,6 +238,7 @@ export default function AddPayment() {
           value={amountStr}
           onChangeText={setAmountStr}
           placeholder="0"
+          placeholderTextColor="#94a3b8"
           style={styles.amountInput}
         />
         {amountStr ? (
