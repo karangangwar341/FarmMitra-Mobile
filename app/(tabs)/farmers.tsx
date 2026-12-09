@@ -7,6 +7,7 @@ import {
   StyleSheet,
   ScrollView,
   Modal,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -16,6 +17,7 @@ import { theme } from '../../lib/theme';
 import { useResponsiveLayout } from '../../lib/responsive';
 import VoiceInput from '../../components/VoiceInput';
 import FarmerLedgerPane from '../../components/FarmerLedgerPane';
+import ContactPickerModal, { normalizeIndianPhone } from '../../components/ContactPickerModal';
 import {
   Plus,
   Search,
@@ -24,11 +26,15 @@ import {
   X,
   Check,
   Mic,
+  BookUser,
 } from 'lucide-react-native';
 
 export default function FarmersList() {
   const router = useRouter();
-  const { selectedFarmerId: paramFarmerId } = useLocalSearchParams<{ selectedFarmerId?: string }>();
+  const { selectedFarmerId: paramFarmerId, openAdd } = useLocalSearchParams<{
+    selectedFarmerId?: string;
+    openAdd?: string;
+  }>();
   const { isSplitView } = useResponsiveLayout();
   const { farmers, entries, payments, villages, addFarmer, language } = useLedgerStore();
   const t = translations[language];
@@ -37,6 +43,7 @@ export default function FarmersList() {
   const [selectedVillageFilter, setSelectedVillageFilter] = useState('ALL');
   const [showAddForm, setShowAddForm] = useState(false);
   const [showVoiceAssistant, setShowVoiceAssistant] = useState(false);
+  const [showContactsModal, setShowContactsModal] = useState(false);
   const [selectedFarmerId, setSelectedFarmerId] = useState<string | undefined>(paramFarmerId);
 
   // New Farmer Form inputs
@@ -53,6 +60,12 @@ export default function FarmersList() {
     }
   }, [paramFarmerId]);
 
+  useEffect(() => {
+    if (openAdd === '1') {
+      setShowAddForm(true);
+    }
+  }, [openAdd]);
+
   const activeVillages = useMemo(
     () =>
       Array.from(
@@ -62,6 +75,11 @@ export default function FarmersList() {
         ])
       ),
     [villages, farmers]
+  );
+
+  const existingPhones = useMemo(
+    () => farmers.map((f) => f.phone || '').filter(Boolean),
+    [farmers]
   );
 
   const farmersWithBalances = useMemo(
@@ -101,11 +119,23 @@ export default function FarmersList() {
 
   const handleAddFarmerSubmit = async () => {
     if (!newName.trim()) {
-      setFormError('किसान का नाम दर्ज करें');
+      setFormError(
+        language === 'hindi'
+          ? 'किसान का नाम लिखें'
+          : language === 'hinglish'
+            ? 'Kisan ka naam likhein'
+            : 'Please enter farmer name'
+      );
       return;
     }
     if (!newVillage.trim()) {
-      setFormError('गांव का नाम दर्ज करें');
+      setFormError(
+        language === 'hindi'
+          ? 'गांव का नाम लिखें'
+          : language === 'hinglish'
+            ? 'Gaon ka naam likhein'
+            : 'Please enter village name'
+      );
       return;
     }
     setFormError('');
@@ -119,10 +149,42 @@ export default function FarmersList() {
       setShowAddForm(false);
       setSelectedFarmerId(created.id);
     } catch {
-      setFormError('सेव करने में त्रुटि। फिर कोशिश करें।');
+      setFormError('Save failed. Please try again.');
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handlePickSingleContact = (contact: { name: string; phone: string }) => {
+    setNewName(contact.name);
+    setNewPhone(contact.phone);
+    if (!newVillage && activeVillages.length > 0) {
+      setNewVillage(activeVillages[0]);
+    }
+    setFormError('');
+    setShowAddForm(true);
+  };
+
+  const handleImportManyContacts = async (
+    chosen: { name: string; phone: string }[],
+    villageName: string
+  ) => {
+    const existingSet = new Set(existingPhones.map((p) => normalizeIndianPhone(p)));
+    let addedCount = 0;
+
+    for (const c of chosen) {
+      const cleanPhone = normalizeIndianPhone(c.phone);
+      if (cleanPhone && existingSet.has(cleanPhone)) continue;
+      const created = await addFarmer(c.name, villageName, cleanPhone);
+      if (cleanPhone) existingSet.add(cleanPhone);
+      setSelectedFarmerId(created.id);
+      addedCount++;
+    }
+
+    Alert.alert(
+      t.farmers,
+      t.contactsImported.replace('{count}', addedCount.toString())
+    );
   };
 
   const handleVoiceParsed = (result: any) => {
@@ -147,6 +209,14 @@ export default function FarmersList() {
 
       <Text style={styles.formTitle}>{t.addFarmer}</Text>
 
+      <TouchableOpacity
+        style={styles.contactFillBtn}
+        onPress={() => setShowContactsModal(true)}
+      >
+        <BookUser size={16} color={theme.colors.primary} />
+        <Text style={styles.contactFillText}>{t.pickFromContacts}</Text>
+      </TouchableOpacity>
+
       {formError ? (
         <View style={styles.errorBanner}>
           <Text style={styles.errorBannerText}>{formError}</Text>
@@ -158,7 +228,7 @@ export default function FarmersList() {
         <TextInput
           value={newName}
           onChangeText={setNewName}
-          placeholder="जैसे: रामवीर सिंह"
+          placeholder={language === 'english' ? 'e.g. Ramveer Singh' : 'जैसे: रामवीर सिंह'}
           placeholderTextColor="#94a3b8"
           style={styles.input}
         />
@@ -169,7 +239,7 @@ export default function FarmersList() {
         <TextInput
           value={newVillage}
           onChangeText={setNewVillage}
-          placeholder="जैसे: रामपुर"
+          placeholder={language === 'english' ? 'e.g. Rampur' : 'जैसे: रामपुर'}
           placeholderTextColor="#94a3b8"
           style={styles.input}
         />
@@ -202,7 +272,7 @@ export default function FarmersList() {
           maxLength={10}
           value={newPhone}
           onChangeText={(val) => setNewPhone(val.replace(/\D/g, ''))}
-          placeholder="जैसे: 9876543210"
+          placeholder="9876543210"
           placeholderTextColor="#94a3b8"
           style={styles.input}
         />
@@ -213,7 +283,7 @@ export default function FarmersList() {
         <TextInput
           value={newNotes}
           onChangeText={setNewNotes}
-          placeholder="जैसे: नलकूप के पास"
+          placeholder={language === 'english' ? 'Optional note...' : 'जैसे: नलकूप के पास'}
           placeholderTextColor="#94a3b8"
           style={styles.input}
         />
@@ -264,7 +334,9 @@ export default function FarmersList() {
             <View style={styles.farmerMetaRow}>
               <View style={styles.metaLabelWrap}>
                 <MapPin size={10} color="#94a3b8" />
-                <Text style={styles.metaLabel}>{farmer.villageName || 'अज्ञात'}</Text>
+                <Text style={styles.metaLabel}>
+                  {farmer.villageName || t.unknownVillage}
+                </Text>
               </View>
               {farmer.phone ? (
                 <View style={styles.metaLabelWrap}>
@@ -279,21 +351,25 @@ export default function FarmersList() {
         <View style={styles.farmerRight}>
           {farmer.balance > 0 ? (
             <View style={{ alignItems: 'flex-end' }}>
-              <Text style={[styles.balLabel, { color: colors.text }]}>बाकी</Text>
+              <Text style={[styles.balLabel, { color: colors.text }]}>{t.dueShort}</Text>
               <Text style={[styles.balVal, { color: colors.text }]}>
                 ₹{farmer.balance.toLocaleString('en-IN')}
               </Text>
             </View>
           ) : farmer.balance < 0 ? (
             <View style={{ alignItems: 'flex-end' }}>
-              <Text style={[styles.balLabel, { color: theme.colors.success }]}>अग्रिम</Text>
+              <Text style={[styles.balLabel, { color: theme.colors.success }]}>
+                {t.advanceShort}
+              </Text>
               <Text style={[styles.balVal, { color: theme.colors.success }]}>
                 ₹{Math.abs(farmer.balance).toLocaleString('en-IN')}
               </Text>
             </View>
           ) : (
             <View style={{ alignItems: 'flex-end' }}>
-              <Text style={[styles.balLabel, { color: theme.colors.success }]}>क्लियर ✓</Text>
+              <Text style={[styles.balLabel, { color: theme.colors.success }]}>
+                {t.clearShort}
+              </Text>
               <Text style={[styles.balVal, { color: theme.colors.success }]}>₹0</Text>
             </View>
           )}
@@ -307,27 +383,27 @@ export default function FarmersList() {
     return (
       <SafeAreaView style={styles.container} edges={['top', 'right', 'bottom']}>
         <View style={styles.splitRoot}>
-          {/* LEFT PANE: Searchable Farmer Directory */}
           <View style={styles.masterPane}>
             <View style={styles.masterHeader}>
               <View>
                 <Text style={styles.title}>{t.farmers}</Text>
-                <Text style={styles.subtitle}>{farmers.length} किसान दर्ज हैं</Text>
+                <Text style={styles.subtitle}>
+                  {t.farmersRegistered.replace('{count}', farmers.length.toString())}
+                </Text>
               </View>
 
               <View style={styles.headerActions}>
                 <TouchableOpacity
-                  style={[styles.voiceBtn, showVoiceAssistant && styles.voiceBtnActive]}
-                  onPress={() => setShowVoiceAssistant(!showVoiceAssistant)}
+                  style={styles.contactsBtn}
+                  onPress={() => setShowContactsModal(true)}
                 >
-                  <Mic size={18} color={theme.colors.primary} />
+                  <BookUser size={16} color={theme.colors.primary} />
+                  <Text style={styles.contactsBtnText}>{t.syncContactsBtn}</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity style={styles.addBtn} onPress={() => setShowAddForm(true)}>
                   <Plus size={16} color="#ffffff" />
-                  <Text style={styles.addBtnText}>
-                    {language === 'english' ? 'Add' : 'जोड़ें'}
-                  </Text>
+                  <Text style={styles.addBtnText}>{t.addBtn}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -341,6 +417,7 @@ export default function FarmersList() {
                   value={searchQuery}
                   onChangeText={setSearchQuery}
                   placeholder={t.searchFarmer}
+                  placeholderTextColor="#94a3b8"
                   style={styles.searchInput}
                 />
                 {searchQuery ? (
@@ -405,8 +482,8 @@ export default function FarmersList() {
               {filteredFarmers.length === 0 ? (
                 <View style={styles.emptyView}>
                   <Text style={styles.emptyIcon}>📭</Text>
-                  <Text style={styles.emptyTitle}>कोई किसान नहीं मिला</Text>
-                  <Text style={styles.emptyDesc}>ऊपर "+" बटन से किसान जोड़ें</Text>
+                  <Text style={styles.emptyTitle}>{t.noFarmerFound}</Text>
+                  <Text style={styles.emptyDesc}>{t.tapPlusToAdd}</Text>
                 </View>
               ) : (
                 <View style={styles.farmersList}>
@@ -416,13 +493,11 @@ export default function FarmersList() {
             </ScrollView>
           </View>
 
-          {/* RIGHT PANE: Embedded Live Farmer Ledger */}
           <View style={styles.detailPane}>
             <FarmerLedgerPane farmerId={effectiveSelectedId} isEmbedded />
           </View>
         </View>
 
-        {/* Add Farmer Modal on Tablet */}
         <Modal
           visible={showAddForm}
           transparent
@@ -438,6 +513,15 @@ export default function FarmersList() {
             </ScrollView>
           </View>
         </Modal>
+
+        <ContactPickerModal
+          visible={showContactsModal}
+          onClose={() => setShowContactsModal(false)}
+          onPickSingle={handlePickSingleContact}
+          onImportMany={handleImportManyContacts}
+          existingPhones={existingPhones}
+          recentVillages={activeVillages}
+        />
       </SafeAreaView>
     );
   }
@@ -448,7 +532,9 @@ export default function FarmersList() {
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>{t.farmers}</Text>
-          <Text style={styles.subtitle}>{farmers.length} किसान दर्ज हैं</Text>
+          <Text style={styles.subtitle}>
+            {t.farmersRegistered.replace('{count}', farmers.length.toString())}
+          </Text>
         </View>
 
         <View style={styles.headerActions}>
@@ -459,11 +545,17 @@ export default function FarmersList() {
             <Mic size={18} color={theme.colors.primary} />
           </TouchableOpacity>
 
+          <TouchableOpacity
+            style={styles.contactsBtn}
+            onPress={() => setShowContactsModal(true)}
+          >
+            <BookUser size={16} color={theme.colors.primary} />
+            <Text style={styles.contactsBtnText}>{t.syncContactsBtn}</Text>
+          </TouchableOpacity>
+
           <TouchableOpacity style={styles.addBtn} onPress={() => setShowAddForm(true)}>
             <Plus size={16} color="#ffffff" />
-            <Text style={styles.addBtnText}>
-              {language === 'english' ? 'Add' : 'जोड़ें'}
-            </Text>
+            <Text style={styles.addBtnText}>{t.addBtn}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -532,14 +624,23 @@ export default function FarmersList() {
           {filteredFarmers.length === 0 ? (
             <View style={styles.emptyView}>
               <Text style={styles.emptyIcon}>📭</Text>
-              <Text style={styles.emptyTitle}>कोई किसान नहीं मिला</Text>
-              <Text style={styles.emptyDesc}>ऊपर "+" बटन से किसान जोड़ें</Text>
+              <Text style={styles.emptyTitle}>{t.noFarmerFound}</Text>
+              <Text style={styles.emptyDesc}>{t.tapPlusToAdd}</Text>
             </View>
           ) : (
             filteredFarmers.map(renderFarmerCard)
           )}
         </View>
       </ScrollView>
+
+      <ContactPickerModal
+        visible={showContactsModal}
+        onClose={() => setShowContactsModal(false)}
+        onPickSingle={handlePickSingleContact}
+        onImportMany={handleImportManyContacts}
+        existingPhones={existingPhones}
+        recentVillages={activeVillages}
+      />
     </SafeAreaView>
   );
 }
@@ -549,7 +650,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#f0fdf4',
   },
-  // Tablet Split Layout
   splitRoot: {
     flex: 1,
     flexDirection: 'row',
@@ -603,7 +703,6 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
 
-  // Mobile Header & Controls
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -612,7 +711,7 @@ const styles = StyleSheet.create({
     paddingVertical: 15,
   },
   title: {
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: '900',
     color: '#0f172a',
   },
@@ -624,11 +723,11 @@ const styles = StyleSheet.create({
   },
   headerActions: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
   },
   voiceBtn: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
     borderRadius: 12,
     backgroundColor: '#ffffff',
     borderWidth: 1.5,
@@ -640,19 +739,35 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primaryLight,
     borderColor: theme.colors.primary,
   },
+  contactsBtn: {
+    height: 40,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: theme.colors.primaryLight,
+    borderWidth: 1,
+    borderColor: 'rgba(15,118,110,0.25)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  contactsBtnText: {
+    color: theme.colors.primary,
+    fontWeight: '800',
+    fontSize: 12,
+  },
   addBtn: {
     backgroundColor: theme.colors.primary,
     borderRadius: 12,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    height: 44,
+    gap: 5,
+    height: 40,
   },
   addBtnText: {
     color: '#ffffff',
     fontWeight: 'bold',
-    fontSize: 13,
+    fontSize: 12,
   },
   scroll: {
     paddingHorizontal: 16,
@@ -683,7 +798,24 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
     color: '#0f172a',
-    marginBottom: 16,
+    marginBottom: 12,
+  },
+  contactFillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: theme.colors.primaryLight,
+    borderWidth: 1,
+    borderColor: 'rgba(15,118,110,0.3)',
+    borderRadius: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  contactFillText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: theme.colors.primary,
   },
   errorBanner: {
     backgroundColor: theme.colors.dangerLight,
@@ -700,10 +832,9 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   label: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '800',
-    color: '#64748b',
-    textTransform: 'uppercase',
+    color: '#475569',
     marginBottom: 6,
   },
   input: {
@@ -848,8 +979,9 @@ const styles = StyleSheet.create({
   },
   emptyDesc: {
     fontSize: 12,
-    color: '#94a3b8',
+    color: '#64748b',
     marginTop: 4,
+    textAlign: 'center',
   },
   farmerCard: {
     flexDirection: 'row',

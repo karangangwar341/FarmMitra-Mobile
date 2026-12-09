@@ -14,7 +14,6 @@ import {
   CloudOff,
   CloudLightning,
   CheckCircle2,
-  Lock,
 } from 'lucide-react-native';
 
 interface TabletSidebarProps {
@@ -33,7 +32,6 @@ export default function TabletSidebar({ compact }: TabletSidebarProps) {
     isSyncing,
     syncQueueLength,
     syncWithCloud,
-    lockApp,
   } = useLedgerStore();
 
   const t = translations[language];
@@ -59,7 +57,6 @@ export default function TabletSidebar({ compact }: TabletSidebarProps) {
       edges={['top', 'bottom', 'left']}
       style={[styles.rail, compact ? styles.railCompact : styles.railExpanded]}
     >
-      {/* Brand Header */}
       <View style={[styles.brandWrap, compact && styles.brandWrapCompact]}>
         <View style={styles.logoBadge}>
           <Text style={styles.logoEmoji}>🌾</Text>
@@ -67,16 +64,15 @@ export default function TabletSidebar({ compact }: TabletSidebarProps) {
         {!compact && (
           <View style={styles.brandTextWrap}>
             <Text style={styles.brandTitle} numberOfLines={1}>
-              FarmMitra
+              {t.appName}
             </Text>
             <Text style={styles.businessName} numberOfLines={1}>
-              {currentUser?.businessName || 'मेरा खेती खाता'}
+              {currentUser?.businessName || t.myKhataTitle}
             </Text>
           </View>
         )}
       </View>
 
-      {/* Navigation Links */}
       <View style={styles.navList}>
         {navItems.map(({ key, route, label, Icon }) => {
           const active = isRouteActive(key);
@@ -90,19 +86,15 @@ export default function TabletSidebar({ compact }: TabletSidebarProps) {
                 active && styles.navItemActive,
               ]}
             >
-              <Icon
-                size={22}
-                color={active ? '#ffffff' : '#475569'}
-              />
-              {!compact && (
+              <Icon size={22} color={active ? '#ffffff' : '#475569'} />
+              {!compact ? (
                 <Text
                   style={[styles.navLabel, active && styles.navLabelActive]}
                   numberOfLines={1}
                 >
                   {label}
                 </Text>
-              )}
-              {compact && (
+              ) : (
                 <Text
                   style={[styles.compactLabel, active && styles.compactLabelActive]}
                   numberOfLines={1}
@@ -115,14 +107,15 @@ export default function TabletSidebar({ compact }: TabletSidebarProps) {
         })}
       </View>
 
-      {/* Live Ledger & Backup Status Footer */}
       <View style={styles.footer}>
         {!compact && (
           <TouchableOpacity
             style={styles.pendingWidget}
             onPress={() => router.replace('/(tabs)/farmers')}
           >
-            <Text style={styles.pendingLabel}>कुल बकाया ({farmers.length} किसान)</Text>
+            <Text style={styles.pendingLabel}>
+              {t.totalDueSidebar} ({farmers.length})
+            </Text>
             <Text style={styles.pendingVal}>₹{totalPending.toLocaleString('en-IN')}</Text>
           </TouchableOpacity>
         )}
@@ -147,29 +140,19 @@ export default function TabletSidebar({ compact }: TabletSidebarProps) {
             <View style={{ flex: 1 }}>
               <Text style={styles.syncTitle}>
                 {isOffline
-                  ? 'Offline Mode'
+                  ? t.offlineStatus
                   : isSyncing
-                    ? 'Backing up...'
+                    ? t.backingUpStatus
                     : syncQueueLength > 0
-                      ? `${syncQueueLength} Pending`
-                      : 'Backed Up'}
+                      ? t.tapToBackup
+                      : t.backedUpStatus}
               </Text>
               <Text style={styles.syncSub}>
-                {isOffline ? 'Saved on device' : 'Tap to backup'}
+                {isOffline ? t.savedOnDevice : t.tapToBackupShort}
               </Text>
             </View>
           )}
         </TouchableOpacity>
-
-        {currentUser?.pinEnabled && (
-          <TouchableOpacity
-            style={[styles.lockBtn, compact && styles.lockBtnCompact]}
-            onPress={lockApp}
-          >
-            <Lock size={15} color="#475569" />
-            {!compact && <Text style={styles.lockBtnText}>Lock App</Text>}
-          </TouchableOpacity>
-        )}
       </View>
     </SafeAreaView>
   );
@@ -327,22 +310,5 @@ const styles = StyleSheet.create({
   syncSub: {
     fontSize: 10,
     color: '#64748b',
-  },
-  lockBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: '#f1f5f9',
-  },
-  lockBtnCompact: {
-    paddingVertical: 10,
-  },
-  lockBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#475569',
   },
 });

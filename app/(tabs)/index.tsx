@@ -112,14 +112,14 @@ export default function Dashboard() {
   const villageBreakdown = useMemo(() => {
     const map = new Map<string, number>();
     for (const f of farmersWithPending) {
-      const vName = f.villageName || 'अज्ञात गांव';
+      const vName = f.villageName || t.unknownVillage;
       map.set(vName, (map.get(vName) || 0) + f.pending);
     }
     return Array.from(map.entries())
       .map(([name, pending]) => ({ name, pending }))
       .sort((a, b) => b.pending - a.pending)
       .slice(0, 5);
-  }, [farmersWithPending]);
+  }, [farmersWithPending, t]);
 
   const recentActivity = useMemo(() => {
     const all = [
@@ -151,14 +151,14 @@ export default function Dashboard() {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text style={styles.loadingText}>FarmMitra लोड हो रहा है...</Text>
+        <Text style={styles.loadingText}>FarmMitra...</Text>
       </View>
     );
   }
 
-  const businessTitle = currentUser?.businessName || 'मेरा खेती खाता';
+  const businessTitle = currentUser?.businessName || t.myKhataTitle;
 
-  // ── TABLET DEDICATED COMMAND CENTER ──
+  // ── TABLET COMMAND CENTER ──
   if (isSplitView) {
     const topDebtors = farmersWithPending.slice(0, 6);
 
@@ -173,7 +173,7 @@ export default function Dashboard() {
             <View>
               <Text style={styles.tabletBusiness}>{businessTitle}</Text>
               <Text style={styles.tabletTitle}>
-                {t.dashboard} • {farmers.length} किसान • {villages.length} गांव
+                {t.dashboard} • {t.farmersRegistered.replace('{count}', farmers.length.toString())}
               </Text>
             </View>
 
@@ -197,12 +197,12 @@ export default function Dashboard() {
                   ]}
                 >
                   {isOffline
-                    ? 'Offline (Saved on Tablet)'
+                    ? t.offlineStatus
                     : isSyncing
-                      ? 'Backing up...'
+                      ? t.backingUpStatus
                       : syncQueueLength > 0
-                        ? `Backup ${syncQueueLength} items`
-                        : 'Cloud Backed Up'}
+                        ? t.tapToBackup
+                        : t.backedUpStatus}
                 </Text>
               </TouchableOpacity>
 
@@ -220,64 +220,67 @@ export default function Dashboard() {
           <View style={styles.kpiStrip}>
             <View style={[styles.kpiCard, { borderTopColor: theme.colors.danger }]}>
               <View style={styles.kpiTop}>
-                <Text style={styles.kpiLabel}>कुल बकाया राशि</Text>
+                <Text style={styles.kpiLabel}>{t.totalDue}</Text>
                 <TrendingDown size={18} color={theme.colors.danger} />
               </View>
               <Text style={[styles.kpiValue, { color: theme.colors.danger }]}>
                 ₹{totalPending.toLocaleString('en-IN')}
               </Text>
               <Text style={styles.kpiSub}>
-                {farmersWithPending.length} किसानों का बकाया
+                {t.farmersPendingCount.replace('{count}', farmersWithPending.length.toString())}
               </Text>
             </View>
 
             <View style={[styles.kpiCard, { borderTopColor: '#0284c7' }]}>
               <View style={styles.kpiTop}>
-                <Text style={styles.kpiLabel}>आज का उधार</Text>
+                <Text style={styles.kpiLabel}>{t.todayWork}</Text>
                 <TrendingDown size={18} color="#0284c7" />
               </View>
               <Text style={styles.kpiValue}>₹{todayEntryAmt.toLocaleString('en-IN')}</Text>
-              <Text style={styles.kpiSub}>{todayEntries.length} नई एंट्री आज</Text>
+              <Text style={styles.kpiSub}>
+                {t.entriesCount.replace('{count}', todayEntries.length.toString())}
+              </Text>
             </View>
 
             <View style={[styles.kpiCard, { borderTopColor: theme.colors.success }]}>
               <View style={styles.kpiTop}>
-                <Text style={styles.kpiLabel}>आज की वसूली</Text>
+                <Text style={styles.kpiLabel}>{t.todayReceived}</Text>
                 <TrendingUp size={18} color={theme.colors.success} />
               </View>
               <Text style={[styles.kpiValue, { color: theme.colors.successDark }]}>
                 ₹{todayCollectionAmt.toLocaleString('en-IN')}
               </Text>
-              <Text style={styles.kpiSub}>{todayPayments.length} भुगतान आज</Text>
+              <Text style={styles.kpiSub}>
+                {t.paymentsCount.replace('{count}', todayPayments.length.toString())}
+              </Text>
             </View>
 
             <View style={[styles.kpiCard, { borderTopColor: theme.colors.primary }]}>
               <View style={styles.kpiTop}>
-                <Text style={styles.kpiLabel}>कुल कार्य / जमा</Text>
+                <Text style={styles.kpiLabel}>{t.totalWorkDone}</Text>
                 <Wallet size={18} color={theme.colors.primary} />
               </View>
               <Text style={[styles.kpiValue, { color: theme.colors.primary }]}>
                 ₹{totalBilled.toLocaleString('en-IN')}
               </Text>
               <Text style={styles.kpiSub}>
-                वसूली: ₹{totalCollected.toLocaleString('en-IN')}
+                {t.totalPaid}: ₹{totalCollected.toLocaleString('en-IN')}
               </Text>
             </View>
           </View>
 
           {/* Two-Column Tablet Workspace */}
           <View style={styles.tabletColumns}>
-            {/* LEFT COLUMN: Top Pending Farmers + Recent Activity */}
             <View style={styles.tabletLeftCol}>
               <View style={styles.panelCard}>
                 <View style={styles.panelHeader}>
                   <View>
-                    <Text style={styles.panelTitle}>बकाया किसान (Priority Debtors)</Text>
-                    <Text style={styles.panelSub}>सबसे ज़्यादा बकाया सबसे ऊपर</Text>
+                    <Text style={styles.panelTitle}>{t.pendingFarmers}</Text>
+                    <Text style={styles.panelSub}>{t.highestDueFirst}</Text>
                   </View>
                   <TouchableOpacity onPress={() => router.push('/(tabs)/farmers')}>
                     <Text style={styles.viewAllText}>
-                      सभी देखें <ArrowRight size={12} color={theme.colors.primary} />
+                      {t.viewAll} <ArrowRight size={12} color={theme.colors.primary} />
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -285,20 +288,20 @@ export default function Dashboard() {
                 {farmers.length === 0 ? (
                   <View style={styles.emptyCard}>
                     <Users size={32} color="#94a3b8" />
-                    <Text style={styles.emptyTitle}>कोई किसान नहीं</Text>
-                    <Text style={styles.emptyDesc}>पहले किसान जोड़ें</Text>
+                    <Text style={styles.emptyTitle}>{t.noFarmersYet}</Text>
+                    <Text style={styles.emptyDesc}>{t.addFirstFarmer}</Text>
                     <TouchableOpacity
                       style={styles.emptyBtn}
                       onPress={() => router.push('/(tabs)/farmers')}
                     >
-                      <Text style={styles.emptyBtnText}>किसान जोड़ें</Text>
+                      <Text style={styles.emptyBtnText}>{t.addFarmerNow}</Text>
                     </TouchableOpacity>
                   </View>
                 ) : topDebtors.length === 0 ? (
                   <View style={styles.cleanSlateCard}>
                     <CheckCircle2 size={36} color={theme.colors.success} />
-                    <Text style={styles.cleanSlateTitle}>सभी भुगतान हो गए! 🎉</Text>
-                    <Text style={styles.cleanSlateDesc}>कोई बकाया नहीं है</Text>
+                    <Text style={styles.cleanSlateTitle}>{t.allCleared}</Text>
+                    <Text style={styles.cleanSlateDesc}>{t.noDuesLeft}</Text>
                   </View>
                 ) : (
                   <View style={styles.tabletDebtorsList}>
@@ -323,7 +326,7 @@ export default function Dashboard() {
                           <View>
                             <Text style={styles.debtorName}>{farmer.name}</Text>
                             <Text style={styles.debtorVillage}>
-                              📍 {farmer.villageName || 'अज्ञात गांव'}
+                              📍 {farmer.villageName || t.unknownVillage}
                               {farmer.phone ? ` • 📞 ${farmer.phone}` : ''}
                             </Text>
                           </View>
@@ -342,7 +345,7 @@ export default function Dashboard() {
                               })
                             }
                           >
-                            <Text style={styles.inlinePayText}>₹ Pay</Text>
+                            <Text style={styles.inlinePayText}>{t.payNow}</Text>
                           </TouchableOpacity>
                         </View>
                       </TouchableOpacity>
@@ -351,17 +354,14 @@ export default function Dashboard() {
                 )}
               </View>
 
-              {/* Recent Activity Feed */}
+              {/* Recent Activity */}
               <View style={styles.panelCard}>
                 <View style={styles.panelHeader}>
-                  <View>
-                    <Text style={styles.panelTitle}>हालिया लेनदेन (Recent Activity)</Text>
-                    <Text style={styles.panelSub}>ताज़ा सेवा और भुगतान एंट्री</Text>
-                  </View>
+                  <Text style={styles.panelTitle}>{t.recentWork}</Text>
                 </View>
 
                 {recentActivity.length === 0 ? (
-                  <Text style={styles.noDataMuted}>अभी कोई गतिविधि दर्ज नहीं है।</Text>
+                  <Text style={styles.noDataMuted}>{t.noActivityYet}</Text>
                 ) : (
                   <View style={styles.activityList}>
                     {recentActivity.map((act) => (
@@ -387,7 +387,7 @@ export default function Dashboard() {
                         <View style={{ flex: 1 }}>
                           <Text style={styles.activityFarmer}>{act.farmerName}</Text>
                           <Text style={styles.activityMeta}>
-                            {act.type === 'ENTRY' ? 'सेवा' : 'भुगतान'}: {act.title} •{' '}
+                            {act.title} •{' '}
                             {new Date(act.date).toLocaleDateString('en-IN', {
                               day: 'numeric',
                               month: 'short',
@@ -412,7 +412,6 @@ export default function Dashboard() {
               </View>
             </View>
 
-            {/* RIGHT COLUMN: Quick Actions, Village Breakdown, Storage & Backup */}
             <View style={styles.tabletRightCol}>
               <View style={styles.panelCard}>
                 <Text style={styles.panelTitle}>{t.quickActions}</Text>
@@ -425,7 +424,7 @@ export default function Dashboard() {
                       <Plus size={22} color="#0f766e" />
                     </View>
                     <Text style={styles.quickTitle}>{t.addEntry}</Text>
-                    <Text style={styles.quickSub}>नया उधार दर्ज करें</Text>
+                    <Text style={styles.quickSub}>{t.quickAddEntrySub}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -436,7 +435,7 @@ export default function Dashboard() {
                       <IndianRupee size={22} color="#1d4ed8" />
                     </View>
                     <Text style={styles.quickTitle}>{t.receivePayment}</Text>
-                    <Text style={styles.quickSub}>भुगतान रिकॉर्ड करें</Text>
+                    <Text style={styles.quickSub}>{t.quickPaySub}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -447,7 +446,7 @@ export default function Dashboard() {
                       <BookOpen size={22} color="#7c3aed" />
                     </View>
                     <Text style={styles.quickTitle}>{t.viewLedger}</Text>
-                    <Text style={styles.quickSub}>किसान बही-खाता</Text>
+                    <Text style={styles.quickSub}>{t.quickLedgerSub}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -458,7 +457,7 @@ export default function Dashboard() {
                       <FileText size={22} color="#b45309" />
                     </View>
                     <Text style={styles.quickTitle}>{t.settings}</Text>
-                    <Text style={styles.quickSub}>दरें व बैकअप</Text>
+                    <Text style={styles.quickSub}>{t.quickSettingsSub}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -466,15 +465,12 @@ export default function Dashboard() {
               {/* Village-wise Pending Breakdown */}
               <View style={styles.panelCard}>
                 <View style={styles.panelHeader}>
-                  <View>
-                    <Text style={styles.panelTitle}>गांव के अनुसार बकाया</Text>
-                    <Text style={styles.panelSub}>Village-wise Pending Breakdown</Text>
-                  </View>
+                  <Text style={styles.panelTitle}>{t.villageDues}</Text>
                   <MapPin size={18} color={theme.colors.primary} />
                 </View>
 
                 {villageBreakdown.length === 0 ? (
-                  <Text style={styles.noDataMuted}>किसी गांव में बकाया नहीं है।</Text>
+                  <Text style={styles.noDataMuted}>{t.noVillageDues}</Text>
                 ) : (
                   <View style={styles.villageBarsWrap}>
                     {villageBreakdown.map((v) => {
@@ -500,32 +496,21 @@ export default function Dashboard() {
                 )}
               </View>
 
-              {/* Device Storage & Backup Card */}
+              {/* Safe Backup Card */}
               <View style={styles.storageCard}>
                 <View style={styles.storageHeader}>
                   <View style={styles.storageIconWrap}>
                     <HardDrive size={20} color="#ffffff" />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.storageTitle}>Offline-First Device Storage</Text>
+                    <Text style={styles.storageTitle}>{t.safeOnPhone}</Text>
                     <Text style={styles.storageSub}>
-                      {farmers.length} किसान • {entries.length} एंट्री • {payments.length} भुगतान
+                      {t.storedSafeSummary
+                        .replace('{farmers}', farmers.length.toString())
+                        .replace('{entries}', entries.length.toString())
+                        .replace('{payments}', payments.length.toString())}
                     </Text>
                   </View>
-                </View>
-
-                <View style={styles.storageMetaRow}>
-                  <Text style={styles.storageMetaText}>
-                    Pending Backup: {syncQueueLength} items
-                  </Text>
-                  <Text style={styles.storageMetaText}>
-                    {lastBackupAt
-                      ? `Last: ${new Date(lastBackupAt).toLocaleTimeString('en-IN', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}`
-                      : 'Local device copy active'}
-                  </Text>
                 </View>
 
                 <TouchableOpacity
@@ -536,10 +521,10 @@ export default function Dashboard() {
                   <RefreshCw size={14} color={theme.colors.primary} />
                   <Text style={styles.storageBackupText}>
                     {isOffline
-                      ? 'Offline — Will Auto-Backup Online'
+                      ? t.willAutoBackup
                       : isSyncing
-                        ? 'Backing up...'
-                        : 'Backup Pending Changes Now'}
+                        ? t.backingUpStatus
+                        : t.tapToBackup}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -550,24 +535,22 @@ export default function Dashboard() {
     );
   }
 
-  // ── MOBILE PHONE LAYOUT ──
+  // ── MOBILE PHONE LAYOUT (CLEAN & SIMPLE) ──
   const mobileTopDebtors = farmersWithPending.slice(0, 5);
 
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* HERO HEADER */}
         <View style={styles.heroBanner}>
           <View style={styles.heroTextRow}>
             <View>
               <Text style={styles.businessText}>{businessTitle}</Text>
-              <Text style={styles.heroTitle}>🌾 FarmMitra</Text>
+              <Text style={styles.heroTitle}>🌾 {t.appName}</Text>
               <Text style={styles.statsText}>
-                {farmers.length} किसान • {entries.length} एंट्री
+                {t.farmersRegistered.replace('{count}', farmers.length.toString())}
               </Text>
             </View>
 
-            {/* Sync status pill */}
             <TouchableOpacity
               style={[styles.syncPill, isOffline && styles.syncPillOffline]}
               onPress={() => syncWithCloud()}
@@ -580,21 +563,24 @@ export default function Dashboard() {
                 <CheckCircle2 size={13} color="#ffffff" />
               )}
               <Text style={[styles.syncPillText, isOffline && styles.syncPillTextOffline]}>
-                {isOffline ? 'Offline' : syncQueueLength > 0 ? 'Backing up' : 'Backed up'}
+                {isOffline
+                  ? t.offlineStatus
+                  : syncQueueLength > 0
+                    ? t.backingUpStatus
+                    : t.backedUpStatus}
               </Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* Floating Balance Card */}
         <View style={styles.balanceCardWrap}>
           <View style={styles.balanceCard}>
             <View style={styles.balanceHeader}>
               <View>
-                <Text style={styles.balanceLabel}>कुल बकाया राशि</Text>
+                <Text style={styles.balanceLabel}>{t.totalDue}</Text>
                 <Text style={styles.balanceVal}>₹{totalPending.toLocaleString('en-IN')}</Text>
                 <Text style={styles.balanceSub}>
-                  {farmersWithPending.length} किसानों का बकाया
+                  {t.farmersPendingCount.replace('{count}', farmersWithPending.length.toString())}
                 </Text>
               </View>
               <View style={styles.balanceIconWrap}>
@@ -606,40 +592,44 @@ export default function Dashboard() {
               <View style={styles.miniStat}>
                 <View style={styles.miniStatHeader}>
                   <TrendingDown size={13} color="#64748b" />
-                  <Text style={styles.miniStatLabel}>आज का उधार</Text>
+                  <Text style={styles.miniStatLabel}>{t.todayWork}</Text>
                 </View>
                 <Text style={styles.miniStatVal}>
                   ₹{todayEntryAmt.toLocaleString('en-IN')}
                 </Text>
-                <Text style={styles.miniStatSub}>{todayEntries.length} एंट्री</Text>
+                <Text style={styles.miniStatSub}>
+                  {t.entriesCount.replace('{count}', todayEntries.length.toString())}
+                </Text>
               </View>
 
               <View style={[styles.miniStat, styles.miniStatSuccess]}>
                 <View style={styles.miniStatHeader}>
                   <TrendingUp size={13} color={theme.colors.success} />
-                  <Text style={[styles.miniStatLabel, styles.miniStatLabelSuccess]}>वसूली</Text>
+                  <Text style={[styles.miniStatLabel, styles.miniStatLabelSuccess]}>
+                    {t.todayReceived}
+                  </Text>
                 </View>
                 <Text style={[styles.miniStatVal, styles.miniStatValSuccess]}>
                   ₹{todayCollectionAmt.toLocaleString('en-IN')}
                 </Text>
                 <Text style={[styles.miniStatSub, styles.miniStatSubSuccess]}>
-                  {todayPayments.length} भुगतान
+                  {t.paymentsCount.replace('{count}', todayPayments.length.toString())}
                 </Text>
               </View>
             </View>
           </View>
         </View>
 
-        {/* Quick Actions */}
+        {/* Daily Quick Actions */}
         <View style={styles.section}>
-          <Text style={styles.sectionHeader}>त्वरित कार्य</Text>
+          <Text style={styles.sectionHeader}>{t.quickActions}</Text>
           <View style={styles.quickGrid}>
             <TouchableOpacity style={styles.quickCard} onPress={() => router.push('/(tabs)/entry')}>
               <View style={[styles.quickIconWrap, { backgroundColor: '#ccfbf1' }]}>
                 <Plus size={22} color="#0f766e" />
               </View>
               <Text style={styles.quickTitle}>{t.addEntry}</Text>
-              <Text style={styles.quickSub}>नया उधार</Text>
+              <Text style={styles.quickSub}>{t.quickAddEntrySub}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -650,7 +640,7 @@ export default function Dashboard() {
                 <IndianRupee size={22} color="#1d4ed8" />
               </View>
               <Text style={styles.quickTitle}>{t.receivePayment}</Text>
-              <Text style={styles.quickSub}>भुगतान</Text>
+              <Text style={styles.quickSub}>{t.quickPaySub}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -661,7 +651,7 @@ export default function Dashboard() {
                 <BookOpen size={22} color="#7c3aed" />
               </View>
               <Text style={styles.quickTitle}>{t.viewLedger}</Text>
-              <Text style={styles.quickSub}>बही खाता</Text>
+              <Text style={styles.quickSub}>{t.quickLedgerSub}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -672,21 +662,21 @@ export default function Dashboard() {
                 <FileText size={22} color="#b45309" />
               </View>
               <Text style={styles.quickTitle}>{t.settings}</Text>
-              <Text style={styles.quickSub}>विकल्प</Text>
+              <Text style={styles.quickSub}>{t.quickSettingsSub}</Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* Top Debtors Section */}
+        {/* Top Pending Farmers */}
         <View style={styles.section}>
           <View style={styles.sectionTitleRow}>
             <View>
-              <Text style={styles.sectionHeader}>बकाया किसान</Text>
-              <Text style={styles.sectionHeaderDesc}>सबसे ज़्यादा बकाया पहले</Text>
+              <Text style={styles.sectionHeader}>{t.pendingFarmers}</Text>
+              <Text style={styles.sectionHeaderDesc}>{t.highestDueFirst}</Text>
             </View>
             <TouchableOpacity onPress={() => router.push('/(tabs)/farmers')}>
               <Text style={styles.viewAllText}>
-                सभी देखें <ArrowRight size={12} color={theme.colors.primary} />
+                {t.viewAll} <ArrowRight size={12} color={theme.colors.primary} />
               </Text>
             </TouchableOpacity>
           </View>
@@ -696,20 +686,20 @@ export default function Dashboard() {
               <View style={styles.emptyIconWrap}>
                 <Users size={32} color="#94a3b8" />
               </View>
-              <Text style={styles.emptyTitle}>कोई किसान नहीं</Text>
-              <Text style={styles.emptyDesc}>पहले किसान जोड़ें</Text>
+              <Text style={styles.emptyTitle}>{t.noFarmersYet}</Text>
+              <Text style={styles.emptyDesc}>{t.addFirstFarmer}</Text>
               <TouchableOpacity
                 style={styles.emptyBtn}
                 onPress={() => router.push('/(tabs)/farmers')}
               >
-                <Text style={styles.emptyBtnText}>किसान जोड़ें</Text>
+                <Text style={styles.emptyBtnText}>{t.addFarmerNow}</Text>
               </TouchableOpacity>
             </View>
           ) : mobileTopDebtors.length === 0 ? (
             <View style={styles.cleanSlateCard}>
               <CheckCircle2 size={44} color={theme.colors.success} style={{ marginBottom: 12 }} />
-              <Text style={styles.cleanSlateTitle}>सभी भुगतान हो गए! 🎉</Text>
-              <Text style={styles.cleanSlateDesc}>कोई बकाया नहीं</Text>
+              <Text style={styles.cleanSlateTitle}>{t.allCleared}</Text>
+              <Text style={styles.cleanSlateDesc}>{t.noDuesLeft}</Text>
             </View>
           ) : (
             <View style={styles.debtorsList}>
@@ -728,18 +718,18 @@ export default function Dashboard() {
                       <View>
                         <Text style={styles.debtorName}>{farmer.name}</Text>
                         <Text style={styles.debtorVillage}>
-                          📍 {farmer.villageName || 'अज्ञात गांव'}
+                          📍 {farmer.villageName || t.unknownVillage}
                         </Text>
                       </View>
                     </View>
                     <View style={styles.debtorRight}>
-                      <Text style={styles.debtorRightLabel}>बकाया</Text>
+                      <Text style={styles.debtorRightLabel}>{t.dueLabel}</Text>
                       <Text style={styles.debtorAmount}>
                         ₹{farmer.pending.toLocaleString('en-IN')}
                       </Text>
                       {isHighest && (
                         <View style={styles.badgeDanger}>
-                          <Text style={styles.badgeDangerText}>सबसे ज़्यादा</Text>
+                          <Text style={styles.badgeDangerText}>{t.highestBadge}</Text>
                         </View>
                       )}
                     </View>
@@ -750,12 +740,13 @@ export default function Dashboard() {
           )}
         </View>
 
-        {/* Global Wallet Sum */}
         <View style={styles.walletCard}>
           <View>
-            <Text style={styles.walletLabel}>कुल एंट्री राशि</Text>
+            <Text style={styles.walletLabel}>{t.totalWorkDone}</Text>
             <Text style={styles.walletVal}>₹{totalBilled.toLocaleString('en-IN')}</Text>
-            <Text style={styles.walletSub}>{entries.length} सेवाएं दी गईं</Text>
+            <Text style={styles.walletSub}>
+              {t.servicesGiven.replace('{count}', entries.length.toString())}
+            </Text>
           </View>
           <View style={styles.walletIconWrap}>
             <Wallet size={28} color="#ffffff" />
@@ -783,7 +774,6 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: '#64748b',
   },
-  // Tablet Command Center Styles
   tabletScroll: {
     padding: 20,
     gap: 16,
@@ -1059,15 +1049,6 @@ const styles = StyleSheet.create({
     color: 'rgba(204,251,241,0.85)',
     marginTop: 2,
   },
-  storageMetaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  storageMetaText: {
-    fontSize: 11,
-    color: 'rgba(255,255,255,0.85)',
-    fontWeight: '600',
-  },
   storageBackupBtn: {
     backgroundColor: '#ffffff',
     borderRadius: 12,
@@ -1083,7 +1064,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 
-  // Mobile Phone Styles
   scrollContent: {
     paddingBottom: 20,
   },
@@ -1115,7 +1095,7 @@ const styles = StyleSheet.create({
   },
   statsText: {
     fontSize: 13,
-    color: 'rgba(204,251,241,0.7)',
+    color: 'rgba(204,251,241,0.8)',
     marginTop: 2,
   },
   syncPill: {
@@ -1277,13 +1257,13 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   quickTitle: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '900',
     color: '#0f172a',
   },
   quickSub: {
     fontSize: 11,
-    color: '#94a3b8',
+    color: '#64748b',
     marginTop: 2,
     fontWeight: '600',
   },
@@ -1323,9 +1303,10 @@ const styles = StyleSheet.create({
   },
   emptyDesc: {
     fontSize: 12,
-    color: '#94a3b8',
+    color: '#64748b',
     marginTop: 4,
     marginBottom: 16,
+    textAlign: 'center',
   },
   emptyBtn: {
     backgroundColor: theme.colors.primary,
@@ -1399,7 +1380,7 @@ const styles = StyleSheet.create({
   },
   debtorVillage: {
     fontSize: 11,
-    color: '#94a3b8',
+    color: '#64748b',
     marginTop: 2,
   },
   debtorRight: {
@@ -1452,7 +1433,7 @@ const styles = StyleSheet.create({
   },
   walletSub: {
     fontSize: 11,
-    color: 'rgba(204,251,241,0.7)',
+    color: 'rgba(204,251,241,0.8)',
     marginTop: 2,
   },
   walletIconWrap: {

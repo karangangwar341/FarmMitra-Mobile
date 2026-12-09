@@ -29,6 +29,7 @@ import {
   CloudUpload,
   X,
   HardDrive,
+  Globe,
 } from 'lucide-react-native';
 
 const SECURITY_QUESTIONS = [
@@ -51,18 +52,13 @@ export default function Settings() {
     farmers,
     entries,
     payments,
-    villages,
     isOffline,
     isSyncing,
-    autoBackupEnabled,
-    setAutoBackupEnabled,
-    lastBackupAt,
     syncQueueLength,
     syncWithCloud,
     backupFullSnapshot,
     enablePin,
     disablePin,
-    lockApp,
     checkCloudPhone,
     linkCloudBackupAccount,
     resetCloudBackupPin,
@@ -101,7 +97,7 @@ export default function Settings() {
   const [restoreForgotAnswer, setRestoreForgotAnswer] = useState('');
   const [restoreForgotNewPin, setRestoreForgotNewPin] = useState('');
 
-  // Optional Link Cloud Backup Account modal (for reinstall / new phone recovery)
+  // Optional Link Cloud Backup Account modal
   const [showLinkModal, setShowLinkModal] = useState(false);
   const [linkStep, setLinkStep] = useState<'phone' | 'create' | 'existing'>('phone');
   const [linkPhone, setLinkPhone] = useState('');
@@ -135,10 +131,10 @@ export default function Settings() {
   const handleSaveRates = async () => {
     try {
       await updateRates(rates);
-      setSaveStatus('Rates saved on device!');
+      setSaveStatus(t.ratesSavedMsg);
       setTimeout(() => setSaveStatus(''), 2500);
     } catch {
-      setSaveStatus('Failed to save rates.');
+      setSaveStatus(t.ratesSaveError);
     }
   };
 
@@ -149,7 +145,7 @@ export default function Settings() {
       phone: phoneInput,
     });
     setEditingProfile(false);
-    setProfileStatus('Profile saved!');
+    setProfileStatus(t.profileSavedMsg);
     setTimeout(() => setProfileStatus(''), 2500);
   };
 
@@ -159,17 +155,17 @@ export default function Settings() {
 
   const handleManualSync = async () => {
     if (isOffline) {
-      setSyncStatus('Offline: Data is safely stored on this device and will auto-backup online.');
+      setSyncStatus(t.backupOfflineMsg);
       setTimeout(() => setSyncStatus(''), 3500);
       return;
     }
 
-    setSyncStatus('Backing up to cloud...');
+    setSyncStatus(t.backingUpStatus);
     const success = syncQueueLength > 0 ? await syncWithCloud() : await backupFullSnapshot();
     if (success) {
-      setSyncStatus('Cloud backup completed successfully!');
+      setSyncStatus(t.backupSuccessMsg);
     } else {
-      setSyncStatus('Backup could not reach server. Local data is safe.');
+      setSyncStatus(t.backupLaterMsg);
     }
     setTimeout(() => setSyncStatus(''), 3500);
   };
@@ -182,40 +178,36 @@ export default function Settings() {
       setSecAnswer('');
       setShowPinModal(true);
     } else {
-      Alert.alert(
-        'Turn Off PIN Lock?',
-        'The app will open directly without asking for a PIN. All your data stays safe on this device.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Turn Off',
-            onPress: async () => {
-              await disablePin();
-            },
+      Alert.alert(t.turnOffPinTitle, t.turnOffPinDesc, [
+        { text: t.cancel, style: 'cancel' },
+        {
+          text: t.turnOffBtn,
+          onPress: async () => {
+            await disablePin();
           },
-        ]
-      );
+        },
+      ]);
     }
   };
 
   const handleSavePinSetup = async () => {
     if (newPin.length !== 4) {
-      setPinError('Please enter a 4-digit PIN.');
+      setPinError(t.enterPinPlaceholder);
       return;
     }
     if (newPin !== confirmPin) {
-      setPinError('PINs do not match.');
+      setPinError(t.confirmPinPlaceholder);
       return;
     }
     await enablePin(newPin, secQuestion, secAnswer);
     setShowPinModal(false);
-    Alert.alert('PIN Enabled', 'App Lock PIN is now active for future app launches.');
+    Alert.alert(t.appLockTitle, t.pinEnabledMsg);
   };
 
   const handleCheckLinkPhone = async () => {
     const clean = linkPhone.replace(/\D/g, '');
     if (clean.length < 10) {
-      setLinkError('Enter a valid 10-digit mobile number.');
+      setLinkError(t.enterMobile);
       return;
     }
     setLinkError('');
@@ -223,7 +215,7 @@ export default function Settings() {
     const res = await checkCloudPhone(clean);
     setLinkBusy(false);
     if (!res.ok) {
-      setLinkError(res.error || 'Could not verify mobile number.');
+      setLinkError(res.error || t.backupLaterMsg);
       return;
     }
     setLinkPin('');
@@ -233,11 +225,11 @@ export default function Settings() {
 
   const handleCompleteLinkAccount = async () => {
     if (linkPin.trim().length !== 4) {
-      setLinkError('Enter a 4-digit Backup PIN.');
+      setLinkError(t.backupPinPlaceholder);
       return;
     }
     if (linkStep === 'create' && !linkAnswer.trim()) {
-      setLinkError('Enter a recovery answer in case you forget your Backup PIN.');
+      setLinkError(t.recoveryAnswerPlaceholder);
       return;
     }
     setLinkError('');
@@ -252,19 +244,17 @@ export default function Settings() {
     if (res.ok) {
       setShowLinkModal(false);
       Alert.alert(
-        'Cloud Backup Linked!',
-        res.mode === 'created'
-          ? 'Your offline data is now backed up under this phone number. You can restore it anytime after reinstalling!'
-          : 'Your device is now linked & merged with your cloud backup!'
+        t.backupLinkedAlertTitle,
+        res.mode === 'created' ? t.backupLinkedAlertCreated : t.backupLinkedAlertMerged
       );
     } else {
-      setLinkError(res.error || 'Could not link backup account.');
+      setLinkError(res.error || t.backupLaterMsg);
     }
   };
 
   const handleOpenRestoreForgot = async () => {
     if (restorePhone.replace(/\D/g, '').length < 10) {
-      setRestoreError('Enter your 10-digit mobile number first.');
+      setRestoreError(t.enterMobile);
       return;
     }
     setRestoreError('');
@@ -272,17 +262,17 @@ export default function Settings() {
     const res = await checkCloudPhone(restorePhone);
     setRestoreBusy(false);
     if (!res.ok || !res.exists) {
-      setRestoreError(res.error || 'No cloud backup found for this mobile number.');
+      setRestoreError(res.error || t.noEntries);
       return;
     }
-    setRestoreForgotQuestion(res.securityQuestion || 'Security Question');
+    setRestoreForgotQuestion(res.securityQuestion || t.recoveryQuestionLabel);
     setRestoreForgotMode(true);
   };
 
   const handleRestoreBackup = async () => {
     if (restoreForgotMode) {
       if (!restoreForgotAnswer.trim() || restoreForgotNewPin.trim().length !== 4) {
-        setRestoreError('Enter your security answer and new 4-digit Backup PIN.');
+        setRestoreError(t.recoveryAnswerPlaceholder);
         return;
       }
       setRestoreError('');
@@ -294,22 +284,22 @@ export default function Settings() {
       );
       if (!resetRes.ok) {
         setRestoreBusy(false);
-        setRestoreError(resetRes.error || 'Security answer did not match.');
+        setRestoreError(resetRes.error || t.backupLaterMsg);
         return;
       }
       const res = await restoreCloudAccountByPhone(restorePhone, restoreForgotNewPin);
       setRestoreBusy(false);
       if (res.ok) {
         setShowRestoreModal(false);
-        Alert.alert('Restored', 'Backup PIN reset & cloud data restored to this device.');
+        Alert.alert(t.restoreModalTitle, t.backupSuccessMsg);
       } else {
-        setRestoreError(res.error || 'Restore failed.');
+        setRestoreError(res.error || t.backupLaterMsg);
       }
       return;
     }
 
     if (restorePhone.replace(/\D/g, '').length < 10 || restorePin.trim().length !== 4) {
-      setRestoreError('Enter 10-digit phone and 4-digit Backup PIN.');
+      setRestoreError(t.restoreModalDesc);
       return;
     }
     setRestoreError('');
@@ -318,21 +308,53 @@ export default function Settings() {
     setRestoreBusy(false);
     if (res.ok) {
       setShowRestoreModal(false);
-      Alert.alert('Restored', 'Cloud backup has been restored to this device.');
+      Alert.alert(t.restoreModalTitle, t.backupSuccessMsg);
     } else {
-      setRestoreError(res.error || 'Restore failed.');
+      setRestoreError(res.error || t.backupLaterMsg);
     }
   };
+
+  const renderLanguageCard = () => (
+    <View style={styles.card}>
+      <View style={styles.sectionHeadingWrap}>
+        <Globe size={16} color={theme.colors.primary} />
+        <Text style={styles.sectionHeadingText}>{t.chooseLanguage}</Text>
+      </View>
+
+      <View style={styles.languagesRow}>
+        {[
+          { code: 'hindi', label: 'हिन्दी' },
+          { code: 'hinglish', label: 'Hinglish' },
+          { code: 'english', label: 'English' },
+        ].map((lang) => {
+          const isSelected = language === lang.code;
+          return (
+            <TouchableOpacity
+              key={lang.code}
+              onPress={() => handleLanguageChange(lang.code as Language)}
+              style={[styles.langChip, isSelected && styles.langChipActive]}
+            >
+              <Text style={[styles.langChipText, isSelected && styles.langChipTextActive]}>
+                {lang.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
 
   const renderProfileCard = () => (
     <View style={styles.card}>
       <View style={styles.sectionHeadingRow}>
         <View style={styles.sectionHeadingLeft}>
-          <User size={15} color={theme.colors.primary} />
-          <Text style={styles.sectionHeadingText}>Operator & Business Profile</Text>
+          <User size={16} color={theme.colors.primary} />
+          <Text style={styles.sectionHeadingText}>{t.myKhataTitle}</Text>
         </View>
         <TouchableOpacity onPress={() => setEditingProfile(!editingProfile)}>
-          <Text style={styles.editLinkText}>{editingProfile ? 'Cancel' : 'Edit'}</Text>
+          <Text style={styles.editLinkText}>
+            {editingProfile ? t.cancelBtn : t.editBtn}
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -344,23 +366,23 @@ export default function Settings() {
 
       {editingProfile ? (
         <View style={styles.editProfileWrap}>
-          <Text style={styles.inputLabel}>Business / Ledger Name</Text>
+          <Text style={styles.inputLabel}>{t.businessNameLabel}</Text>
           <TextInput
             value={businessInput}
             onChangeText={setBusinessInput}
-            placeholder="मेरा खेती खाता"
+            placeholder={t.businessNameLabel}
             placeholderTextColor="#94a3b8"
             style={styles.textInput}
           />
-          <Text style={styles.inputLabel}>Operator Name</Text>
+          <Text style={styles.inputLabel}>{t.yourNameLabel}</Text>
           <TextInput
             value={nameInput}
             onChangeText={setNameInput}
-            placeholder="Mitra Operator"
+            placeholder={t.yourNameLabel}
             placeholderTextColor="#94a3b8"
             style={styles.textInput}
           />
-          <Text style={styles.inputLabel}>Phone Number (Optional)</Text>
+          <Text style={styles.inputLabel}>{t.phoneOptionalLabel}</Text>
           <TextInput
             value={phoneInput}
             onChangeText={(v) => setPhoneInput(v.replace(/\D/g, ''))}
@@ -372,7 +394,7 @@ export default function Settings() {
           />
           <TouchableOpacity style={styles.saveRatesBtn} onPress={handleSaveProfile}>
             <Check size={14} color="#ffffff" />
-            <Text style={styles.saveRatesText}>Save Profile</Text>
+            <Text style={styles.saveRatesText}>{t.saveProfileBtn}</Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -384,11 +406,11 @@ export default function Settings() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.profileName}>
-              {currentUser?.businessName || 'मेरा खेती खाता'}
+              {currentUser?.businessName || t.myKhataTitle}
             </Text>
             <Text style={styles.profileSub}>
-              {currentUser?.name || 'Mitra Operator'}
-              {currentUser?.phone ? ` • 📞 ${currentUser.phone}` : ' • Offline Local Account'}
+              {currentUser?.name || 'Mitra'}
+              {currentUser?.phone ? ` • 📞 ${currentUser.phone}` : ` • ${t.offlineAccountLabel}`}
             </Text>
           </View>
         </View>
@@ -399,7 +421,7 @@ export default function Settings() {
   const renderRatesCard = () => (
     <View style={styles.card}>
       <View style={styles.sectionHeadingWrap}>
-        <Settings2 size={15} color={theme.colors.primary} />
+        <Settings2 size={16} color={theme.colors.primary} />
         <Text style={styles.sectionHeadingText}>{t.ratesConfig}</Text>
       </View>
 
@@ -411,7 +433,7 @@ export default function Settings() {
 
       <View style={styles.ratesList}>
         {rates.map((item) => {
-          const localizedName = t[item.name as keyof typeof t] || item.name;
+          const localizedName = (t[item.name as keyof typeof t] as string) || item.name;
           return (
             <View key={item.name} style={styles.rateRow}>
               <Text style={styles.rateLabel}>{localizedName}</Text>
@@ -438,45 +460,15 @@ export default function Settings() {
 
       <TouchableOpacity style={styles.saveRatesBtn} onPress={handleSaveRates}>
         <Check size={14} color="#ffffff" />
-        <Text style={styles.saveRatesText}>Save Custom Rates</Text>
+        <Text style={styles.saveRatesText}>{t.saveRatesBtn}</Text>
       </TouchableOpacity>
-    </View>
-  );
-
-  const renderLanguageCard = () => (
-    <View style={styles.card}>
-      <View style={styles.sectionHeadingWrap}>
-        <Settings2 size={15} color={theme.colors.primary} />
-        <Text style={styles.sectionHeadingText}>{t.chooseLanguage}</Text>
-      </View>
-
-      <View style={styles.languagesRow}>
-        {[
-          { code: 'english', label: 'English' },
-          { code: 'hindi', label: 'हिन्दी' },
-          { code: 'hinglish', label: 'Hinglish' },
-        ].map((lang) => {
-          const isSelected = language === lang.code;
-          return (
-            <TouchableOpacity
-              key={lang.code}
-              onPress={() => handleLanguageChange(lang.code as Language)}
-              style={[styles.langChip, isSelected && styles.langChipActive]}
-            >
-              <Text style={[styles.langChipText, isSelected && styles.langChipTextActive]}>
-                {lang.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
     </View>
   );
 
   const renderBackupCard = () => (
     <View style={styles.card}>
       <View style={styles.sectionHeadingWrap}>
-        <Database size={15} color={theme.colors.primary} />
+        <Database size={16} color={theme.colors.primary} />
         <Text style={styles.sectionHeadingText}>{t.backupSync}</Text>
       </View>
 
@@ -489,83 +481,30 @@ export default function Settings() {
       <View style={styles.storageSummaryBox}>
         <HardDrive size={18} color={theme.colors.primary} />
         <View style={{ flex: 1 }}>
-          <Text style={styles.storageSummaryTitle}>Stored Safely on This Device</Text>
+          <Text style={styles.storageSummaryTitle}>{t.storedSafeTitle}</Text>
           <Text style={styles.storageSummarySub}>
-            {farmers.length} Farmers • {entries.length} Entries • {payments.length} Payments •{' '}
-            {villages.length} Villages
+            {t.storedSafeSummary
+              .replace('{farmers}', farmers.length.toString())
+              .replace('{entries}', entries.length.toString())
+              .replace('{payments}', payments.length.toString())}
           </Text>
         </View>
       </View>
 
-      <View style={styles.switchRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.switchTitle}>Auto-Backup When Online</Text>
-          <Text style={styles.switchSub}>
-            Automatically backs up offline entries whenever internet connects
-          </Text>
-        </View>
-        <Switch
-          value={autoBackupEnabled}
-          onValueChange={setAutoBackupEnabled}
-          trackColor={{ false: '#cbd5e1', true: '#99f6e4' }}
-          thumbColor={autoBackupEnabled ? theme.colors.primary : '#f8fafc'}
-        />
-      </View>
-
-      <View style={styles.infoRow}>
-        <Text style={styles.infoLabel}>Pending backup items:</Text>
-        <Text
-          style={[
-            styles.infoVal,
-            syncQueueLength > 0 ? styles.infoValPending : styles.infoValSynced,
-          ]}
-        >
-          {syncQueueLength}
-        </Text>
-      </View>
-
-      <View style={styles.infoRow}>
-        <Text style={styles.infoLabel}>Connection status:</Text>
-        <Text style={[styles.infoVal, isOffline ? styles.infoValOffline : styles.infoValOnline]}>
-          {isOffline ? 'Offline (Working Locally)' : 'Online'}
-        </Text>
-      </View>
-
-      <View style={styles.infoRow}>
-        <Text style={styles.infoLabel}>Last cloud backup:</Text>
-        <Text style={styles.infoVal}>
-          {lastBackupAt
-            ? new Date(lastBackupAt).toLocaleString('en-IN', {
-                day: 'numeric',
-                month: 'short',
-                hour: '2-digit',
-                minute: '2-digit',
-              })
-            : 'Not backed up yet'}
-        </Text>
-      </View>
-
-      {/* Reinstall & Cross-Device Backup Account */}
       {currentUser?.isCloudLinked && currentUser?.phone ? (
         <View style={styles.cloudLinkedBox}>
-          <ShieldCheck size={16} color="#15803d" />
+          <ShieldCheck size={18} color="#15803d" />
           <View style={{ flex: 1 }}>
             <Text style={styles.cloudLinkedTitle}>
-              Backup Linked: +91 {currentUser.phone}
+              {t.backupLinkedTitle.replace('{phone}', currentUser.phone)}
             </Text>
-            <Text style={styles.cloudLinkedSub}>
-              If you reinstall or switch phones, restore using this number & your Backup PIN.
-            </Text>
+            <Text style={styles.cloudLinkedSub}>{t.backupLinkedSub}</Text>
           </View>
         </View>
       ) : (
         <View style={styles.cloudLinkPrompt}>
-          <Text style={styles.cloudLinkPromptTitle}>
-            Reinstall Recovery Not Linked Yet
-          </Text>
-          <Text style={styles.cloudLinkPromptSub}>
-            Create/link a Backup Phone + 4-digit Backup PIN so you can recover all farmers & entries if you reinstall or change devices.
-          </Text>
+          <Text style={styles.cloudLinkPromptTitle}>{t.backupAccountPromptTitle}</Text>
+          <Text style={styles.cloudLinkPromptSub}>{t.backupAccountPromptSub}</Text>
           <TouchableOpacity
             style={styles.linkAccountBtn}
             onPress={() => {
@@ -578,7 +517,7 @@ export default function Settings() {
             }}
           >
             <CloudUpload size={15} color="#ffffff" />
-            <Text style={styles.linkAccountBtnText}>Create / Link Cloud Backup Account</Text>
+            <Text style={styles.linkAccountBtnText}>{t.linkBackupPhoneBtn}</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -590,7 +529,7 @@ export default function Settings() {
       >
         <RefreshCw size={14} color={theme.colors.primary} />
         <Text style={styles.syncBtnText}>
-          {isSyncing ? 'Backing up...' : t.syncNow}
+          {isSyncing ? t.backingUpStatus : t.syncNow}
         </Text>
       </TouchableOpacity>
 
@@ -603,7 +542,7 @@ export default function Settings() {
         }}
       >
         <CloudDownload size={14} color="#475569" />
-        <Text style={styles.restoreSecondaryText}>Restore Backup from Another Device</Text>
+        <Text style={styles.restoreSecondaryText}>{t.restoreOtherPhoneBtn}</Text>
       </TouchableOpacity>
     </View>
   );
@@ -614,16 +553,14 @@ export default function Settings() {
     return (
       <View style={styles.card}>
         <View style={styles.sectionHeadingWrap}>
-          <Lock size={15} color={theme.colors.primary} />
-          <Text style={styles.sectionHeadingText}>Optional App PIN Lock</Text>
+          <Lock size={16} color={theme.colors.primary} />
+          <Text style={styles.sectionHeadingText}>{t.appLockTitle}</Text>
         </View>
 
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.switchTitle}>Require 4-Digit PIN on Open</Text>
-            <Text style={styles.switchSub}>
-              Off by default so you open straight to your ledger. Enable only if you share this device.
-            </Text>
+            <Text style={styles.switchTitle}>{t.appLockToggleLabel}</Text>
+            <Text style={styles.switchSub}>{t.appLockToggleSub}</Text>
           </View>
           <Switch
             value={pinEnabled}
@@ -634,31 +571,18 @@ export default function Settings() {
         </View>
 
         {pinEnabled ? (
-          <View style={styles.pinActionsRow}>
-            <TouchableOpacity
-              style={styles.pinActionBtn}
-              onPress={() => {
-                setPinError('');
-                setNewPin('');
-                setConfirmPin('');
-                setShowPinModal(true);
-              }}
-            >
-              <Text style={styles.pinActionText}>Change PIN</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.pinLockNowBtn} onPress={lockApp}>
-              <Lock size={14} color="#ffffff" />
-              <Text style={styles.pinLockNowText}>Lock Now</Text>
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <View style={styles.alwaysSignedInNote}>
-            <ShieldCheck size={16} color={theme.colors.primary} />
-            <Text style={styles.alwaysSignedInText}>
-              Always signed in on this device — zero login interruptions.
-            </Text>
-          </View>
-        )}
+          <TouchableOpacity
+            style={styles.pinActionBtn}
+            onPress={() => {
+              setPinError('');
+              setNewPin('');
+              setConfirmPin('');
+              setShowPinModal(true);
+            }}
+          >
+            <Text style={styles.pinActionText}>{t.changePinBtn}</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
     );
   };
@@ -673,9 +597,7 @@ export default function Settings() {
         )}
         <View>
           <Text style={styles.headerTitle}>{t.settings}</Text>
-          <Text style={styles.headerSubtitle}>
-            Offline-First Storage, Cloud Backup & Optional Security
-          </Text>
+          <Text style={styles.headerSubtitle}>{t.settingsSub}</Text>
         </View>
       </View>
 
@@ -683,9 +605,9 @@ export default function Settings() {
         {isSplitView ? (
           <View style={styles.tabletGrid}>
             <View style={styles.tabletCol}>
+              {renderLanguageCard()}
               {renderProfileCard()}
               {renderRatesCard()}
-              {renderLanguageCard()}
             </View>
             <View style={styles.tabletCol}>
               {renderBackupCard()}
@@ -694,9 +616,9 @@ export default function Settings() {
           </View>
         ) : (
           <>
+            {renderLanguageCard()}
             {renderProfileCard()}
             {renderRatesCard()}
-            {renderLanguageCard()}
             {renderBackupCard()}
             {renderOptionalPinCard()}
           </>
@@ -713,7 +635,7 @@ export default function Settings() {
         <View style={styles.modalBg}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Set Optional 4-Digit PIN</Text>
+              <Text style={styles.modalTitle}>{t.setPinTitle}</Text>
               <TouchableOpacity onPress={() => setShowPinModal(false)}>
                 <X size={20} color="#64748b" />
               </TouchableOpacity>
@@ -724,7 +646,7 @@ export default function Settings() {
             <TextInput
               value={newPin}
               onChangeText={(v) => setNewPin(v.replace(/\D/g, ''))}
-              placeholder="Enter 4-digit PIN"
+              placeholder={t.enterPinPlaceholder}
               placeholderTextColor="#94a3b8"
               keyboardType="numeric"
               maxLength={4}
@@ -734,7 +656,7 @@ export default function Settings() {
             <TextInput
               value={confirmPin}
               onChangeText={(v) => setConfirmPin(v.replace(/\D/g, ''))}
-              placeholder="Confirm 4-digit PIN"
+              placeholder={t.confirmPinPlaceholder}
               placeholderTextColor="#94a3b8"
               keyboardType="numeric"
               maxLength={4}
@@ -742,7 +664,7 @@ export default function Settings() {
               style={styles.textInput}
             />
 
-            <Text style={styles.inputLabel}>Offline Recovery Question (Optional)</Text>
+            <Text style={styles.inputLabel}>{t.recoveryQuestionLabel}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 40 }}>
               {SECURITY_QUESTIONS.map((q) => (
                 <TouchableOpacity
@@ -762,14 +684,14 @@ export default function Settings() {
             <TextInput
               value={secAnswer}
               onChangeText={setSecAnswer}
-              placeholder="Recovery Answer (Optional)"
+              placeholder={t.recoveryAnswerPlaceholder}
               placeholderTextColor="#94a3b8"
               style={styles.textInput}
             />
 
             <TouchableOpacity style={styles.saveRatesBtn} onPress={handleSavePinSetup}>
               <Check size={16} color="#ffffff" />
-              <Text style={styles.saveRatesText}>Enable PIN Lock</Text>
+              <Text style={styles.saveRatesText}>{t.enableLockBtn}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -787,10 +709,10 @@ export default function Settings() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
                 {linkStep === 'phone'
-                  ? 'Link Cloud Backup Account'
+                  ? t.linkModalPhoneTitle
                   : linkStep === 'create'
-                    ? 'Create Backup PIN'
-                    : 'Verify Existing Backup'}
+                    ? t.linkModalCreateTitle
+                    : t.linkModalVerifyTitle}
               </Text>
               <TouchableOpacity onPress={() => setShowLinkModal(false)}>
                 <X size={20} color="#64748b" />
@@ -799,10 +721,10 @@ export default function Settings() {
 
             <Text style={styles.switchSub}>
               {linkStep === 'phone'
-                ? 'Enter your 10-digit mobile number. Your app stays open without login, and your data is safely backed up for reinstall recovery.'
+                ? t.linkModalPhoneDesc
                 : linkStep === 'create'
-                  ? 'Set a 4-digit Backup PIN and recovery question to restore your data on any phone.'
-                  : 'A cloud backup already exists for this phone. Enter its 4-digit Backup PIN to merge and sync.'}
+                  ? t.linkModalCreateDesc
+                  : t.linkModalVerifyDesc}
             </Text>
 
             {linkError ? <Text style={styles.errorText}>{linkError}</Text> : null}
@@ -812,7 +734,7 @@ export default function Settings() {
                 <TextInput
                   value={linkPhone}
                   onChangeText={(v) => setLinkPhone(v.replace(/\D/g, ''))}
-                  placeholder="10-digit Mobile Number"
+                  placeholder={t.enterMobile}
                   placeholderTextColor="#94a3b8"
                   keyboardType="numeric"
                   maxLength={10}
@@ -824,7 +746,7 @@ export default function Settings() {
                   disabled={linkBusy}
                 >
                   <Text style={styles.saveRatesText}>
-                    {linkBusy ? 'Checking...' : 'Continue'}
+                    {linkBusy ? t.savingShort : t.continueBtn}
                   </Text>
                 </TouchableOpacity>
               </>
@@ -833,7 +755,7 @@ export default function Settings() {
                 <TextInput
                   value={linkPin}
                   onChangeText={(v) => setLinkPin(v.replace(/\D/g, ''))}
-                  placeholder="4-digit Backup PIN"
+                  placeholder={t.backupPinPlaceholder}
                   placeholderTextColor="#94a3b8"
                   keyboardType="numeric"
                   maxLength={4}
@@ -843,7 +765,7 @@ export default function Settings() {
 
                 {linkStep === 'create' && (
                   <>
-                    <Text style={styles.inputLabel}>Recovery Question</Text>
+                    <Text style={styles.inputLabel}>{t.recoveryQuestionLabel}</Text>
                     <ScrollView
                       horizontal
                       showsHorizontalScrollIndicator={false}
@@ -869,7 +791,7 @@ export default function Settings() {
                     <TextInput
                       value={linkAnswer}
                       onChangeText={setLinkAnswer}
-                      placeholder="Your Recovery Answer"
+                      placeholder={t.recoveryAnswerPlaceholder}
                       placeholderTextColor="#94a3b8"
                       style={styles.textInput}
                     />
@@ -883,7 +805,7 @@ export default function Settings() {
                 >
                   <Check size={16} color="#ffffff" />
                   <Text style={styles.saveRatesText}>
-                    {linkBusy ? 'Backing up...' : 'Save & Backup Now'}
+                    {linkBusy ? t.backingUpStatus : t.saveAndBackupBtn}
                   </Text>
                 </TouchableOpacity>
               </>
@@ -903,22 +825,20 @@ export default function Settings() {
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>
-                {restoreForgotMode ? 'Reset Backup PIN' : 'Restore Backup from Cloud'}
+                {restoreForgotMode ? t.restoreResetTitle : t.restoreModalTitle}
               </Text>
               <TouchableOpacity onPress={() => setShowRestoreModal(false)}>
                 <X size={20} color="#64748b" />
               </TouchableOpacity>
             </View>
             <Text style={styles.switchSub}>
-              {restoreForgotMode
-                ? `Security Question: ${restoreForgotQuestion}`
-                : 'Enter the mobile number and 4-digit Backup PIN from your previous FarmMitra cloud backup.'}
+              {restoreForgotMode ? restoreForgotQuestion : t.restoreModalDesc}
             </Text>
             {restoreError ? <Text style={styles.errorText}>{restoreError}</Text> : null}
             <TextInput
               value={restorePhone}
               onChangeText={(v) => setRestorePhone(v.replace(/\D/g, ''))}
-              placeholder="10-digit Mobile Number"
+              placeholder={t.enterMobile}
               placeholderTextColor="#94a3b8"
               keyboardType="numeric"
               maxLength={10}
@@ -930,14 +850,14 @@ export default function Settings() {
                 <TextInput
                   value={restoreForgotAnswer}
                   onChangeText={setRestoreForgotAnswer}
-                  placeholder="Security Answer"
+                  placeholder={t.recoveryAnswerPlaceholder}
                   placeholderTextColor="#94a3b8"
                   style={styles.textInput}
                 />
                 <TextInput
                   value={restoreForgotNewPin}
                   onChangeText={(v) => setRestoreForgotNewPin(v.replace(/\D/g, ''))}
-                  placeholder="New 4-digit Backup PIN"
+                  placeholder={t.enterPinPlaceholder}
                   placeholderTextColor="#94a3b8"
                   keyboardType="numeric"
                   maxLength={4}
@@ -949,7 +869,7 @@ export default function Settings() {
               <TextInput
                 value={restorePin}
                 onChangeText={(v) => setRestorePin(v.replace(/\D/g, ''))}
-                placeholder="4-digit Backup PIN"
+                placeholder={t.backupPinPlaceholder}
                 placeholderTextColor="#94a3b8"
                 keyboardType="numeric"
                 maxLength={4}
@@ -963,11 +883,7 @@ export default function Settings() {
               disabled={restoreBusy}
             >
               <Text style={styles.saveRatesText}>
-                {restoreBusy
-                  ? 'Restoring...'
-                  : restoreForgotMode
-                    ? 'Reset PIN & Restore'
-                    : 'Restore Data to Device'}
+                {restoreBusy ? t.backingUpStatus : t.restoreBtn}
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -982,7 +898,7 @@ export default function Settings() {
               }}
             >
               <Text style={styles.editLinkText}>
-                {restoreForgotMode ? 'Back to Backup PIN' : 'Forgot Backup PIN?'}
+                {restoreForgotMode ? t.backToPin : t.forgotBackupPin}
               </Text>
             </TouchableOpacity>
           </View>
@@ -1020,7 +936,7 @@ const styles = StyleSheet.create({
     color: '#0f172a',
   },
   headerSubtitle: {
-    fontSize: 11,
+    fontSize: 12,
     color: '#64748b',
     fontWeight: '600',
     marginTop: 2,
@@ -1069,13 +985,12 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   sectionHeadingText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
-    color: '#475569',
-    textTransform: 'uppercase',
+    color: '#334155',
   },
   editLinkText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
     color: theme.colors.primary,
   },
@@ -1113,7 +1028,7 @@ const styles = StyleSheet.create({
   inputLabel: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#64748b',
+    color: '#475569',
   },
   textInput: {
     backgroundColor: '#f8fafc',
@@ -1147,9 +1062,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   rateLabel: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: 'bold',
-    color: '#334155',
+    color: '#1e293b',
     textTransform: 'capitalize',
   },
   rateActions: {
@@ -1158,9 +1073,9 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   miniQtyBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: '#f1f5f9',
     borderWidth: 1,
     borderColor: '#cbd5e1',
@@ -1168,15 +1083,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   miniQtyText: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: 'bold',
     color: '#475569',
   },
   rateValueText: {
     width: 64,
     textAlign: 'center',
-    fontSize: 14,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '900',
     color: '#0f172a',
   },
   saveRatesBtn: {
@@ -1212,9 +1127,9 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.primary,
   },
   langChipText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: 'bold',
-    color: '#64748b',
+    color: '#475569',
   },
   langChipTextActive: {
     color: '#ffffff',
@@ -1245,50 +1160,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    paddingVertical: 8,
-    marginBottom: 6,
+    paddingVertical: 6,
   },
   switchTitle: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '800',
     color: '#0f172a',
   },
   switchSub: {
-    fontSize: 11,
+    fontSize: 12,
     color: '#64748b',
     marginTop: 2,
-    lineHeight: 16,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 4,
-  },
-  infoLabel: {
-    fontSize: 12,
-    color: '#64748b',
-  },
-  infoVal: {
-    fontSize: 12,
-    fontWeight: 'bold',
-    color: '#0f172a',
-  },
-  infoValPending: {
-    color: '#ef4444',
-  },
-  infoValSynced: {
-    color: '#16a34a',
-  },
-  infoValOffline: {
-    color: '#f59e0b',
-  },
-  infoValOnline: {
-    color: '#16a34a',
+    lineHeight: 17,
   },
   syncBtn: {
     marginTop: 12,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: theme.colors.primary,
     borderRadius: 12,
     paddingVertical: 12,
@@ -1305,7 +1192,7 @@ const styles = StyleSheet.create({
   restoreSecondaryBtn: {
     marginTop: 8,
     borderRadius: 12,
-    paddingVertical: 10,
+    paddingVertical: 11,
     backgroundColor: '#f8fafc',
     borderWidth: 1,
     borderColor: '#e2e8f0',
@@ -1319,13 +1206,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#475569',
   },
-  pinActionsRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 8,
-  },
   pinActionBtn: {
-    flex: 1,
+    marginTop: 10,
     borderWidth: 1,
     borderColor: '#cbd5e1',
     borderRadius: 12,
@@ -1336,36 +1218,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#334155',
-  },
-  pinLockNowBtn: {
-    flex: 1,
-    backgroundColor: theme.colors.primary,
-    borderRadius: 12,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  pinLockNowText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#ffffff',
-  },
-  alwaysSignedInNote: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#f0fdf4',
-    padding: 10,
-    borderRadius: 10,
-    marginTop: 6,
-  },
-  alwaysSignedInText: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    color: theme.colors.primaryDark,
   },
   modalBg: {
     flex: 1,
@@ -1425,7 +1277,6 @@ const styles = StyleSheet.create({
     borderColor: '#86efac',
     borderRadius: 12,
     padding: 12,
-    marginTop: 10,
   },
   cloudLinkedTitle: {
     fontSize: 13,
@@ -1443,24 +1294,23 @@ const styles = StyleSheet.create({
     borderColor: '#fde68a',
     borderRadius: 12,
     padding: 12,
-    marginTop: 10,
     gap: 6,
   },
   cloudLinkPromptTitle: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
     color: '#92400e',
   },
   cloudLinkPromptSub: {
-    fontSize: 11,
+    fontSize: 12,
     color: '#78350f',
-    lineHeight: 16,
+    lineHeight: 17,
   },
   linkAccountBtn: {
     marginTop: 4,
     backgroundColor: theme.colors.primary,
     borderRadius: 10,
-    paddingVertical: 10,
+    paddingVertical: 11,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1468,7 +1318,7 @@ const styles = StyleSheet.create({
   },
   linkAccountBtnText: {
     color: '#ffffff',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
   },
   forgotLinkBtn: {

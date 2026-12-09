@@ -2,13 +2,19 @@
   "expo": {
     "name": "FarmMitra",
     "slug": "farmmitra-mobile",
-    "version": "1.1.2",
+    "version": "1.2.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "scheme": "farmmitra",
     "plugins": [
-      "expo-router"
+      "expo-router",
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "Allow FarmMitra to access your contacts so you can add farmers directly from your phonebook."
+        }
+      ]
     ],
     "ios": {
       "supportsTablet": true
@@ -22,7 +28,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.karangangar.farmmitramobile",
-      "versionCode": 4
+      "versionCode": 5
     },
     "web": {
       "favicon": "./assets/favicon.png"

@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLedgerStore } from '../lib/store';
+import { translations } from '../lib/translations';
 import { theme } from '../lib/theme';
 import { useResponsiveLayout } from '../lib/responsive';
 import { Lock, ShieldCheck, ArrowLeft, HelpCircle } from 'lucide-react-native';
@@ -16,6 +17,7 @@ import { Lock, ShieldCheck, ArrowLeft, HelpCircle } from 'lucide-react-native';
 export default function PinLockScreen() {
   const { currentUser, unlockWithPin, resetPinOffline, disablePin, language } = useLedgerStore();
   const { isTablet } = useResponsiveLayout();
+  const t = translations[language];
 
   const [pin, setPin] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -35,7 +37,7 @@ export default function PinLockScreen() {
       if (!ok) {
         setErrorMsg(
           language === 'hindi'
-            ? 'गलत पिन। कृपया पुनः प्रयास करें।'
+            ? 'गलत पिन। फिर कोशिश करें।'
             : language === 'hinglish'
               ? 'Galat PIN. Dobara koshish karein.'
               : 'Incorrect PIN. Please try again.'
@@ -47,29 +49,49 @@ export default function PinLockScreen() {
 
   const handleResetPin = async () => {
     if (!answer.trim()) {
-      setErrorMsg('Please enter your security answer.');
+      setErrorMsg(
+        language === 'hindi'
+          ? 'कृपया अपना उत्तर लिखें।'
+          : 'Please enter your answer.'
+      );
       return;
     }
     if (newPin.length !== 4 || newPin !== confirmPin) {
-      setErrorMsg('Enter matching 4-digit PINs.');
+      setErrorMsg(
+        language === 'hindi'
+          ? 'दोनों ४-अंकों के पिन एक जैसे होने चाहिए।'
+          : 'Enter matching 4-digit PINs.'
+      );
       return;
     }
     const ok = await resetPinOffline(answer, newPin);
     if (!ok) {
-      setErrorMsg('Security answer did not match.');
+      setErrorMsg(
+        language === 'hindi'
+          ? 'उत्तर सही नहीं है।'
+          : 'Answer did not match.'
+      );
     }
   };
 
   const handleRemovePinViaAnswer = async () => {
     if (!answer.trim()) {
-      setErrorMsg('Please enter your security answer.');
+      setErrorMsg(
+        language === 'hindi'
+          ? 'कृपया अपना उत्तर लिखें।'
+          : 'Please enter your answer.'
+      );
       return;
     }
     const ok = await resetPinOffline(answer, '0000');
     if (ok) {
       await disablePin();
     } else {
-      setErrorMsg('Security answer did not match.');
+      setErrorMsg(
+        language === 'hindi'
+          ? 'उत्तर सही नहीं है।'
+          : 'Answer did not match.'
+      );
     }
   };
 
@@ -84,9 +106,9 @@ export default function PinLockScreen() {
             <View style={styles.lockBadge}>
               <Lock size={24} color={theme.colors.primary} />
             </View>
-            <Text style={styles.brandTitle}>🌾 FarmMitra</Text>
+            <Text style={styles.brandTitle}>🌾 {t.appName}</Text>
             <Text style={styles.businessName}>
-              {currentUser?.businessName || 'मेरा खेती खाता'}
+              {currentUser?.businessName || t.myKhataTitle}
             </Text>
           </View>
 
@@ -100,15 +122,17 @@ export default function PinLockScreen() {
             <View style={styles.pinSection}>
               <Text style={styles.title}>
                 {language === 'hindi'
-                  ? 'ऐप अनलॉक करें'
+                  ? 'ऐप खोलें'
                   : language === 'hinglish'
                     ? 'App Unlock Karein'
-                    : 'Unlock FarmMitra'}
+                    : 'Unlock App'}
               </Text>
               <Text style={styles.subtitle}>
                 {language === 'hindi'
-                  ? 'अपना 4-अंकों का पिन दर्ज करें (ऑफलाइन काम करता है)'
-                  : 'Enter your 4-digit PIN (works offline)'}
+                  ? 'अपना ४-अंकों का लॉक पिन डालें'
+                  : language === 'hinglish'
+                    ? 'Apna 4-digit lock PIN daalein'
+                    : 'Enter your 4-digit lock PIN'}
               </Text>
 
               <View style={styles.dotsRow}>
@@ -155,7 +179,11 @@ export default function PinLockScreen() {
                 >
                   <HelpCircle size={14} color={theme.colors.primary} />
                   <Text style={styles.forgotText}>
-                    {language === 'hindi' ? 'पिन भूल गए?' : 'Forgot PIN?'}
+                    {language === 'hindi'
+                      ? 'पिन भूल गए?'
+                      : language === 'hinglish'
+                        ? 'PIN bhool gaye?'
+                        : 'Forgot PIN?'}
                   </Text>
                 </TouchableOpacity>
               ) : null}
@@ -170,18 +198,18 @@ export default function PinLockScreen() {
                 }}
               >
                 <ArrowLeft size={18} color="#475569" />
-                <Text style={styles.backText}>Back to PIN</Text>
+                <Text style={styles.backText}>{t.backToPin}</Text>
               </TouchableOpacity>
 
               <View style={styles.questionBox}>
-                <Text style={styles.questionLabel}>Security Question</Text>
+                <Text style={styles.questionLabel}>{t.recoveryQuestionLabel}</Text>
                 <Text style={styles.questionText}>{currentUser?.securityQuestion}</Text>
               </View>
 
               <TextInput
                 value={answer}
                 onChangeText={setAnswer}
-                placeholder="Your Security Answer"
+                placeholder={t.recoveryAnswerPlaceholder}
                 placeholderTextColor="#94a3b8"
                 style={styles.input}
               />
@@ -190,7 +218,7 @@ export default function PinLockScreen() {
                 <TextInput
                   value={newPin}
                   onChangeText={(v) => setNewPin(v.replace(/\D/g, ''))}
-                  placeholder="New 4-digit PIN"
+                  placeholder={t.enterPinPlaceholder}
                   placeholderTextColor="#94a3b8"
                   keyboardType="numeric"
                   maxLength={4}
@@ -200,7 +228,7 @@ export default function PinLockScreen() {
                 <TextInput
                   value={confirmPin}
                   onChangeText={(v) => setConfirmPin(v.replace(/\D/g, ''))}
-                  placeholder="Confirm PIN"
+                  placeholder={t.confirmPinPlaceholder}
                   placeholderTextColor="#94a3b8"
                   keyboardType="numeric"
                   maxLength={4}
@@ -210,18 +238,18 @@ export default function PinLockScreen() {
               </View>
 
               <TouchableOpacity style={styles.primaryBtn} onPress={handleResetPin}>
-                <Text style={styles.primaryBtnText}>Reset PIN & Unlock</Text>
+                <Text style={styles.primaryBtnText}>{t.save}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity style={styles.secondaryBtn} onPress={handleRemovePinViaAnswer}>
-                <Text style={styles.secondaryBtnText}>Turn Off PIN Lock</Text>
+                <Text style={styles.secondaryBtnText}>{t.turnOffPinTitle}</Text>
               </TouchableOpacity>
             </View>
           )}
 
           <View style={styles.footer}>
             <ShieldCheck size={14} color="#64748b" />
-            <Text style={styles.footerText}>Offline-First Local Protection</Text>
+            <Text style={styles.footerText}>{t.safeOnPhone}</Text>
           </View>
         </View>
       </ScrollView>

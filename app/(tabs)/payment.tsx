@@ -78,7 +78,7 @@ export default function AddPayment() {
         paymentDate.toISOString(),
         notes
       );
-      Alert.alert('सफलता', t.paymentSaved || 'भुगतान दर्ज किया गया!');
+      Alert.alert(t.payments, t.paymentSaved);
       setAmountStr('');
       setNotes('');
       setTimeout(() => {
@@ -105,14 +105,14 @@ export default function AddPayment() {
   };
 
   const paymentMethods = [
-    { key: 'CASH', label: 'नकद', emoji: '💵', Icon: CircleDollarSign, color: '#16a34a', bg: '#dcfce7' },
-    { key: 'UPI', label: 'UPI', emoji: '📱', Icon: Smartphone, color: '#7c3aed', bg: '#ede9fe' },
-    { key: 'BANK', label: 'बैंक', emoji: '🏦', Icon: Landmark, color: '#1d4ed8', bg: '#dbeafe' },
+    { key: 'CASH', label: t.cash, emoji: '💵', Icon: CircleDollarSign, color: '#16a34a', bg: '#dcfce7' },
+    { key: 'UPI', label: t.upi, emoji: '📱', Icon: Smartphone, color: '#7c3aed', bg: '#ede9fe' },
+    { key: 'BANK', label: t.bank, emoji: '🏦', Icon: Landmark, color: '#1d4ed8', bg: '#dbeafe' },
   ];
 
   const renderFarmerCard = () => (
     <View style={styles.card}>
-      <Text style={styles.label}>Step 1 — किसान चुनें *</Text>
+      <Text style={styles.label}>{t.stepSelectFarmer}</Text>
 
       {selectedFarmerId && selectedFarmer ? (
         <View style={styles.selectedFarmerCard}>
@@ -124,13 +124,13 @@ export default function AddPayment() {
               <Text style={styles.selectedName}>{selectedFarmer.name}</Text>
               <Text style={styles.duesText}>
                 {outstandingDues > 0
-                  ? `बकाया: ₹${outstandingDues.toLocaleString('en-IN')}`
-                  : 'कोई बकाया नहीं (₹0)'}
+                  ? `${t.dueShort}: ₹${outstandingDues.toLocaleString('en-IN')}`
+                  : t.noDuesZero}
               </Text>
             </View>
           </View>
           <TouchableOpacity style={styles.changeBtn} onPress={() => setSelectedFarmerId('')}>
-            <Text style={styles.changeBtnText}>बदलें</Text>
+            <Text style={styles.changeBtnText}>{t.changeBtn}</Text>
           </TouchableOpacity>
         </View>
       ) : (
@@ -151,9 +151,20 @@ export default function AddPayment() {
             style={[styles.resultsList, isSplitView && { maxHeight: 280 }]}
           >
             {filteredFarmers.length === 0 ? (
-              <Text style={styles.emptyResultsText}>
-                कोई किसान नहीं मिला। पहले किसान जोड़ें।
-              </Text>
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyResultsText}>{t.noFarmerFound}</Text>
+                <TouchableOpacity
+                  style={styles.quickAddFarmerBtn}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/(tabs)/farmers',
+                      params: { openAdd: '1' },
+                    })
+                  }
+                >
+                  <Text style={styles.quickAddFarmerText}>{t.addFarmerQuickBtn}</Text>
+                </TouchableOpacity>
+              </View>
             ) : (
               filteredFarmers.map((f) => {
                 const bal = entries
@@ -173,7 +184,9 @@ export default function AddPayment() {
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.farmerName}>{f.name}</Text>
-                      <Text style={styles.farmerVillage}>📍 {f.villageName}</Text>
+                      <Text style={styles.farmerVillage}>
+                        📍 {f.villageName || t.unknownVillage}
+                      </Text>
                     </View>
                     {bal > 0 ? (
                       <Text style={styles.farmerDues}>₹{bal.toLocaleString('en-IN')}</Text>
@@ -190,10 +203,10 @@ export default function AddPayment() {
 
   const renderDateAndNotesCard = () => (
     <View style={styles.card}>
-      <Text style={styles.label}>तारीख और नोट (Date & Notes)</Text>
+      <Text style={styles.label}>{t.dateAndNote}</Text>
       <View style={styles.stepperContainer}>
         <TouchableOpacity style={styles.stepBtn} onPress={() => handleDateChange(-1)}>
-          <Text style={styles.stepBtnText}>-1 दिन</Text>
+          <Text style={styles.stepBtnText}>-1</Text>
         </TouchableOpacity>
 
         <View style={styles.dateWrap}>
@@ -210,18 +223,18 @@ export default function AddPayment() {
           style={[styles.stepBtn, styles.todayBtn]}
           onPress={() => setPaymentDate(new Date())}
         >
-          <Text style={styles.todayBtnText}>आज</Text>
+          <Text style={styles.todayBtnText}>{t.today}</Text>
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.stepBtn} onPress={() => handleDateChange(1)}>
-          <Text style={styles.stepBtnText}>+1 दिन</Text>
+          <Text style={styles.stepBtnText}>+1</Text>
         </TouchableOpacity>
       </View>
 
       <TextInput
         value={notes}
         onChangeText={setNotes}
-        placeholder="भुगतान नोट (वैकल्पिक)"
+        placeholder={t.paymentNotePlaceholder}
         placeholderTextColor="#94a3b8"
         style={styles.notesInput}
       />
@@ -230,7 +243,7 @@ export default function AddPayment() {
 
   const renderAmountCard = () => (
     <View style={styles.card}>
-      <Text style={styles.label}>Step 2 — {t.amountReceived} *</Text>
+      <Text style={styles.label}>2. {t.amountReceived} *</Text>
       <View style={[styles.amountInputWrap, amount > 0 && { borderColor: theme.colors.primary }]}>
         <Text style={styles.rupeePrefix}>₹</Text>
         <TextInput
@@ -253,7 +266,7 @@ export default function AddPayment() {
           style={styles.duesPayBtn}
           onPress={() => setAmountStr(outstandingDues.toString())}
         >
-          <Text style={styles.duesPayText}>पूरा बकाया भरें</Text>
+          <Text style={styles.duesPayText}>{t.payFullDue}</Text>
           <Text style={styles.duesPayText}>₹{outstandingDues.toLocaleString('en-IN')} →</Text>
         </TouchableOpacity>
       ) : null}
@@ -284,7 +297,7 @@ export default function AddPayment() {
 
   const renderMethodCard = () => (
     <View style={styles.card}>
-      <Text style={styles.label}>Step 3 — {t.paymentMethod}</Text>
+      <Text style={styles.label}>3. {t.paymentMethod}</Text>
       <View style={styles.methodsRow}>
         {paymentMethods.map((pm) => {
           const isActive = method === pm.key;
@@ -308,14 +321,14 @@ export default function AddPayment() {
     </View>
   );
 
-  // ── TABLET TWO-COLUMN PAYMENT WORKBENCH ──
+  // ── TABLET TWO-COLUMN WORKBENCH ──
   if (isSplitView) {
     return (
       <SafeAreaView style={styles.container} edges={['top', 'right', 'bottom']}>
         <View style={styles.tabletTopBar}>
           <View>
             <Text style={styles.headerTitle}>{t.payments}</Text>
-            <Text style={styles.headerSubtitle}>भुगतान दर्ज करें • Tablet Workbench</Text>
+            <Text style={styles.headerSubtitle}>{t.recordPaymentSub}</Text>
           </View>
         </View>
 
@@ -330,26 +343,25 @@ export default function AddPayment() {
               {renderAmountCard()}
               {renderMethodCard()}
 
-              {/* Live Ledger Impact Preview Card */}
               <View style={styles.impactCard}>
-                <Text style={styles.impactTitle}>LEDGER IMPACT PREVIEW / हिसाब असर</Text>
+                <Text style={styles.impactTitle}>{t.impactTitle}</Text>
 
                 <View style={styles.impactRow}>
-                  <Text style={styles.impactKey}>किसान</Text>
+                  <Text style={styles.impactKey}>{t.farmerLabel}</Text>
                   <Text style={styles.impactVal}>
-                    {selectedFarmer?.name || 'चयन नहीं किया गया'}
+                    {selectedFarmer?.name || t.notSelectedYet}
                   </Text>
                 </View>
 
                 <View style={styles.impactRow}>
-                  <Text style={styles.impactKey}>वर्तमान बकाया</Text>
+                  <Text style={styles.impactKey}>{t.currentDue}</Text>
                   <Text style={styles.impactVal}>
                     ₹{outstandingDues.toLocaleString('en-IN')}
                   </Text>
                 </View>
 
                 <View style={styles.impactRow}>
-                  <Text style={styles.impactKey}>यह भुगतान ({method})</Text>
+                  <Text style={styles.impactKey}>{t.thisPayment}</Text>
                   <Text style={[styles.impactVal, { color: '#86efac' }]}>
                     - ₹{amount.toLocaleString('en-IN')}
                   </Text>
@@ -359,7 +371,7 @@ export default function AddPayment() {
 
                 <View style={styles.impactRow}>
                   <Text style={styles.impactTotalLabel}>
-                    {projectedBalance < 0 ? 'नया अग्रिम (Advance)' : 'शेष बकाया'}
+                    {projectedBalance < 0 ? t.newAdvance : t.remainingDue}
                   </Text>
                   <Text style={styles.impactTotalVal}>
                     ₹{Math.abs(projectedBalance).toLocaleString('en-IN')}
@@ -373,7 +385,7 @@ export default function AddPayment() {
                 >
                   <Check size={20} color="#15803d" />
                   <Text style={styles.tabletSaveBtnText}>
-                    {isSaving ? 'सेव हो रहा है...' : t.recordPayment}
+                    {isSaving ? t.savingShort : t.recordPayment}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -393,7 +405,7 @@ export default function AddPayment() {
         </TouchableOpacity>
         <View>
           <Text style={styles.headerTitle}>{t.payments}</Text>
-          <Text style={styles.headerSubtitle}>भुगतान दर्ज करें</Text>
+          <Text style={styles.headerSubtitle}>{t.recordPaymentSub}</Text>
         </View>
       </View>
 
@@ -407,7 +419,7 @@ export default function AddPayment() {
       <View style={styles.saveBar}>
         {amount > 0 ? (
           <View style={styles.previewRow}>
-            <Text style={styles.previewLabel}>भुगतान राशि</Text>
+            <Text style={styles.previewLabel}>{t.paymentAmountLabel}</Text>
             <Text style={styles.previewVal}>₹{amount.toLocaleString('en-IN')}</Text>
           </View>
         ) : null}
@@ -419,7 +431,7 @@ export default function AddPayment() {
         >
           <Check size={22} color={isValid ? '#ffffff' : '#94a3b8'} />
           <Text style={[styles.saveBtnText, isValid && styles.saveBtnTextActive]}>
-            {isSaving ? 'सेव हो रहा है...' : t.recordPayment}
+            {isSaving ? t.savingShort : t.recordPayment}
           </Text>
         </TouchableOpacity>
       </View>
@@ -462,6 +474,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: 'rgba(187,247,208,0.85)',
     letterSpacing: 1,
+    textTransform: 'uppercase',
   },
   impactRow: {
     flexDirection: 'row',
@@ -549,11 +562,11 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   label: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '800',
-    color: '#64748b',
+    color: '#475569',
     textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
     marginBottom: 12,
   },
   selectedFarmerCard: {
@@ -630,10 +643,25 @@ const styles = StyleSheet.create({
     maxHeight: 180,
     gap: 6,
   },
+  emptyBox: {
+    alignItems: 'center',
+    padding: 16,
+    gap: 10,
+  },
   emptyResultsText: {
     textAlign: 'center',
-    padding: 20,
-    color: '#94a3b8',
+    color: '#64748b',
+    fontSize: 13,
+  },
+  quickAddFarmerBtn: {
+    backgroundColor: theme.colors.primaryLight,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  quickAddFarmerText: {
+    color: theme.colors.primary,
+    fontWeight: '800',
     fontSize: 13,
   },
   farmerSelectBtn: {
@@ -667,7 +695,7 @@ const styles = StyleSheet.create({
   },
   farmerVillage: {
     fontSize: 11,
-    color: '#94a3b8',
+    color: '#64748b',
     marginTop: 2,
   },
   farmerDues: {
@@ -771,7 +799,7 @@ const styles = StyleSheet.create({
   },
   stepBtn: {
     height: 44,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     backgroundColor: '#f8fafc',
     borderColor: '#e2e8f0',
     borderWidth: 1,
@@ -780,7 +808,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   stepBtnText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
     color: '#0f172a',
   },
