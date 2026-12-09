@@ -10,7 +10,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useLedgerStore } from '../../lib/store';
+import {
+  useLedgerStore,
+  BUILTIN_IRRIGATION_TYPES,
+  BUILTIN_CROP_KEYS,
+  resolveSinchaiRate,
+} from '../../lib/store';
 import { translations } from '../../lib/translations';
 import { theme } from '../../lib/theme';
 import { useResponsiveLayout } from '../../lib/responsive';
@@ -35,24 +40,29 @@ const SERVICES = [
   { key: 'labor', emoji: '👷', Icon: Users, color: '#0f766e', bg: '#ccfbf1' },
 ];
 
-const CROPS = [
+const BUILTIN_CROPS = [
   { key: 'wheat', emoji: '🌾' },
   { key: 'paddy', emoji: '🌿' },
   { key: 'potato', emoji: '🥔' },
   { key: 'sugarcane', emoji: '🎋' },
   { key: 'mustard', emoji: '🌻' },
+  { key: 'maize', emoji: '🌽' },
+  { key: 'mentha', emoji: '🌱' },
+  { key: 'vegetables', emoji: '🥬' },
+  { key: 'other', emoji: '🪴' },
 ];
 
 export default function AddServiceEntryPage() {
   const router = useRouter();
   const { farmerId: paramFarmerId } = useLocalSearchParams<{ farmerId?: string }>();
   const { isSplitView } = useResponsiveLayout();
-  const { farmers, activeRates, addEntry, language } = useLedgerStore();
+  const { farmers, activeRates, sinchaiRates, addEntry, language } = useLedgerStore();
   const t = translations[language];
 
   const [selectedFarmerId, setSelectedFarmerId] = useState(paramFarmerId || '');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedService, setSelectedService] = useState('');
+  const [selectedIrrigationType, setSelectedIrrigationType] = useState('default');
   const [selectedCrop, setSelectedCrop] = useState('wheat');
   const [area, setArea] = useState(1);
   const [customRate, setCustomRate] = useState<number | null>(null);
@@ -75,6 +85,43 @@ export default function AddServiceEntryPage() {
     }
   }, [activeRates, selectedService]);
 
+  const irrigationOptions = useMemo(() => {
+    const builtIn = BUILTIN_IRRIGATION_TYPES.map((k) => ({
+      key: k,
+      label: (t[k as keyof typeof t] as string) || k,
+      rate: sinchaiRates.byIrrigationType[k],
+    }));
+    const custom = (sinchaiRates.customIrrigationTypes || []).map((c) => ({
+      key: c.key,
+      label: c.label,
+      rate: sinchaiRates.byIrrigationType[c.key],
+    }));
+    return [
+      { key: 'default', label: t.sinchaiDefault, rate: null as number | null },
+      ...builtIn,
+      ...custom,
+    ];
+  }, [sinchaiRates, t]);
+
+  const cropOptions = useMemo(() => {
+    const builtIn = BUILTIN_CROP_KEYS.map((k) => {
+      const meta = BUILTIN_CROPS.find((c) => c.key === k);
+      return {
+        key: k,
+        emoji: meta?.emoji || '🌾',
+        label: (t[k as keyof typeof t] as string) || k,
+        rate: sinchaiRates.byCrop[k],
+      };
+    });
+    const custom = (sinchaiRates.customCrops || []).map((c) => ({
+      key: c.key,
+      emoji: '🌱',
+      label: c.label,
+      rate: sinchaiRates.byCrop[c.key],
+    }));
+    return [...builtIn, ...custom];
+  }, [sinchaiRates, t]);
+
   const selectedFarmer = useMemo(
     () => farmers.find((f) => f.id === selectedFarmerId),
     [farmers, selectedFarmerId]
@@ -90,8 +137,14 @@ export default function AddServiceEntryPage() {
     [farmers, searchQuery]
   );
 
-  const currentRate = activeRates.find((r) => r.name === selectedService);
-  const rate = customRate ?? currentRate?.rate ?? 100;
+  const resolvedRate = resolveSinchaiRate(
+    selectedService,
+    selectedIrrigationType,
+    selectedCrop,
+    activeRates,
+    sinchaiRates
+  );
+  const rate = customRate ?? resolvedRate.rate;
   const totalAmount =
     entryMode === 'service'
       ? Number((area * rate).toFixed(2))
@@ -101,9 +154,11 @@ export default function AddServiceEntryPage() {
     SERVICES.find((s) => s.key === selectedService) || SERVICES[0];
   const selectedServiceLabel =
     (t[selectedService as keyof typeof t] as string) || selectedService;
-  const selectedCropInfo = CROPS.find((c) => c.key === selectedCrop) || CROPS[0];
-  const selectedCropLabel =
-    (t[selectedCrop as keyof typeof t] as string) || selectedCrop;
+  const selectedCropInfo = cropOptions.find((c) => c.key === selectedCrop) || cropOptions[0];
+  const selectedCropLabel = selectedCropInfo?.label || selectedCrop;
+  const selectedIrrigationInfo = irrigationOptions.find(
+    (item) => item.key === selectedIrrigationType
+  );
 
   const handleAreaChange = (delta: number) =>
     setArea((prev) => Math.max(0.5, Number((prev + delta).toFixed(1))));
@@ -142,6 +197,11 @@ export default function AddServiceEntryPage() {
           amt
         );
       } else {
+        const typeNote =
+          selectedService === 'water' && selectedIrrigationType !== 'default'
+            ? `${selectedIrrigationInfo?.label || selectedIrrigationType}`
+            : '';
+        const finalNotes = [typeNote, notes.trim()].filter(Boolean).join(' • ');
         await addEntry(
           selectedFarmerId,
           selectedService,
@@ -149,7 +209,7 @@ export default function AddServiceEntryPage() {
           area,
           rate,
           entryDate.toISOString(),
-          notes
+          finalNotes || undefined
         );
       }
       if (isSplitView) {
@@ -330,17 +390,46 @@ export default function AddServiceEntryPage() {
                 </View>
               )}
 
+              {entryMode === 'service' && selectedService === 'water' && (
+                <View style={styles.card}>
+                  <Text style={styles.label}>{t.irrigationTypeLabel}</Text>
+                  <View style={styles.tabletGridWrap}>
+                    {irrigationOptions.map((opt) => {
+                      const isActive = selectedIrrigationType === opt.key;
+                      return (
+                        <TouchableOpacity
+                          key={opt.key}
+                          onPress={() => {
+                            setSelectedIrrigationType(opt.key);
+                            setCustomRate(null);
+                          }}
+                          style={[styles.tabletCropTile, isActive && styles.cropChipActive]}
+                        >
+                          <Text style={[styles.cropLabel, isActive && styles.cropLabelActive]}>
+                            💧 {opt.label}
+                            {opt.rate ? ` (₹${opt.rate})` : ''}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+
               {entryMode === 'service' && (
                 <View style={styles.card}>
                   <Text style={styles.label}>3. {t.whichCrop}</Text>
                   <View style={styles.tabletGridWrap}>
-                    {CROPS.map((crop) => {
+                    {cropOptions.map((crop) => {
                       const isActive = selectedCrop === crop.key;
-                      const label = (t[crop.key as keyof typeof t] as string) || crop.key;
+                      const showCustomBadge = selectedService === 'water' && crop.rate;
                       return (
                         <TouchableOpacity
                           key={crop.key}
-                          onPress={() => setSelectedCrop(crop.key)}
+                          onPress={() => {
+                            setSelectedCrop(crop.key);
+                            setCustomRate(null);
+                          }}
                           style={[
                             styles.tabletCropTile,
                             isActive && styles.cropChipActive,
@@ -348,7 +437,8 @@ export default function AddServiceEntryPage() {
                         >
                           <Text style={styles.cropEmoji}>{crop.emoji}</Text>
                           <Text style={[styles.cropLabel, isActive && styles.cropLabelActive]}>
-                            {label}
+                            {crop.label}
+                            {showCustomBadge ? ` • ₹${crop.rate}` : ''}
                           </Text>
                         </TouchableOpacity>
                       );
@@ -672,22 +762,53 @@ export default function AddServiceEntryPage() {
           </View>
         ) : null}
 
+        {selectedFarmer && entryMode === 'service' && selectedService === 'water' ? (
+          <View style={styles.serviceSection}>
+            <Text style={styles.label}>{t.irrigationTypeLabel}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.serviceRow}>
+              {irrigationOptions.map((opt) => {
+                const isActive = selectedIrrigationType === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    onPress={() => {
+                      setSelectedIrrigationType(opt.key);
+                      setCustomRate(null);
+                    }}
+                    style={[styles.cropChip, isActive && styles.cropChipActive]}
+                  >
+                    <Text style={styles.cropEmoji}>💧</Text>
+                    <Text style={[styles.cropLabel, isActive && styles.cropLabelActive]}>
+                      {opt.label}
+                      {opt.rate ? ` ₹${opt.rate}` : ''}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
+
         {selectedFarmer && entryMode === 'service' ? (
           <View style={styles.serviceSection}>
             <Text style={styles.label}>{t.whichCrop}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.serviceRow}>
-              {CROPS.map((crop) => {
+              {cropOptions.map((crop) => {
                 const isActive = selectedCrop === crop.key;
-                const label = (t[crop.key as keyof typeof t] as string) || crop.key;
+                const showCustomBadge = selectedService === 'water' && crop.rate;
                 return (
                   <TouchableOpacity
                     key={crop.key}
-                    onPress={() => setSelectedCrop(crop.key)}
+                    onPress={() => {
+                      setSelectedCrop(crop.key);
+                      setCustomRate(null);
+                    }}
                     style={[styles.cropChip, isActive && styles.cropChipActive]}
                   >
                     <Text style={styles.cropEmoji}>{crop.emoji}</Text>
                     <Text style={[styles.cropLabel, isActive && styles.cropLabelActive]}>
-                      {label}
+                      {crop.label}
+                      {showCustomBadge ? ` ₹${crop.rate}` : ''}
                     </Text>
                   </TouchableOpacity>
                 );

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Slot } from 'expo-router';
 import { useLedgerStore } from '../lib/store';
 import { StatusBar } from 'expo-status-bar';
@@ -6,15 +6,38 @@ import { View, ActivityIndicator, Text, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { theme } from '../lib/theme';
 import PinLockScreen from '../components/PinLockScreen';
+import UpdateModal from '../components/UpdateModal';
+import { AppReleaseInfo, checkForGithubUpdate } from '../lib/updater';
 
 export default function RootLayout() {
   const initialize = useLedgerStore((state) => state.initialize);
   const isInitialized = useLedgerStore((state) => state.isInitialized);
   const isPinLocked = useLedgerStore((state) => state.isPinLocked);
+  const isOffline = useLedgerStore((state) => state.isOffline);
+  const [updateRelease, setUpdateRelease] = useState<AppReleaseInfo | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [checkedUpdateOnce, setCheckedUpdateOnce] = useState(false);
 
   useEffect(() => {
     initialize();
   }, []);
+
+  useEffect(() => {
+    if (!isInitialized || isOffline || checkedUpdateOnce) return;
+    setCheckedUpdateOnce(true);
+    const timer = setTimeout(async () => {
+      try {
+        const info = await checkForGithubUpdate();
+        if (info?.hasUpdate) {
+          setUpdateRelease(info);
+          setShowUpdateModal(true);
+        }
+      } catch {
+        // Ignore silent update check failures offline/rate-limited
+      }
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [isInitialized, isOffline, checkedUpdateOnce]);
 
   if (!isInitialized) {
     return (
@@ -31,6 +54,11 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       {isPinLocked ? <PinLockScreen /> : <Slot />}
+      <UpdateModal
+        visible={showUpdateModal}
+        release={updateRelease}
+        onClose={() => setShowUpdateModal(false)}
+      />
       <StatusBar style="dark" />
     </SafeAreaProvider>
   );

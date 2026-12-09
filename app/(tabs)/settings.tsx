@@ -12,10 +12,18 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { useLedgerStore, ServiceRateConfig } from '../../lib/store';
+import {
+  useLedgerStore,
+  ServiceRateConfig,
+  SinchaiRateSettings,
+  BUILTIN_IRRIGATION_TYPES,
+  BUILTIN_CROP_KEYS,
+} from '../../lib/store';
 import { translations, Language } from '../../lib/translations';
 import { theme } from '../../lib/theme';
 import { useResponsiveLayout } from '../../lib/responsive';
+import UpdateModal from '../../components/UpdateModal';
+import { AppReleaseInfo, checkForGithubUpdate, getInstalledVersion } from '../../lib/updater';
 import {
   ArrowLeft,
   Settings2,
@@ -30,6 +38,9 @@ import {
   X,
   HardDrive,
   Globe,
+  Droplet,
+  DownloadCloud,
+  Plus,
 } from 'lucide-react-native';
 
 const SECURITY_QUESTIONS = [
@@ -47,7 +58,9 @@ export default function Settings() {
     language,
     setLanguage,
     activeRates,
+    sinchaiRates,
     updateRates,
+    updateSinchaiRates,
     updateProfile,
     farmers,
     entries,
@@ -68,8 +81,20 @@ export default function Settings() {
   const t = translations[language];
 
   const [rates, setRates] = useState<ServiceRateConfig[]>(activeRates);
+  const [localSinchai, setLocalSinchai] = useState<SinchaiRateSettings>(sinchaiRates);
+  const [sinchaiSaveStatus, setSinchaiSaveStatus] = useState('');
+  const [showAddTypeForm, setShowAddTypeForm] = useState(false);
+  const [newTypeName, setNewTypeName] = useState('');
+  const [newTypeRate, setNewTypeRate] = useState('');
+  const [showAddCropForm, setShowAddCropForm] = useState(false);
+  const [newCropName, setNewCropName] = useState('');
+  const [newCropRate, setNewCropRate] = useState('');
   const [saveStatus, setSaveStatus] = useState('');
   const [syncStatus, setSyncStatus] = useState('');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState('');
+  const [foundRelease, setFoundRelease] = useState<AppReleaseInfo | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
 
   // Profile edit state
   const [editingProfile, setEditingProfile] = useState(false);
@@ -110,6 +135,107 @@ export default function Settings() {
   useEffect(() => {
     setRates(activeRates);
   }, [activeRates]);
+
+  useEffect(() => {
+    setLocalSinchai(sinchaiRates);
+  }, [sinchaiRates]);
+
+  const defaultWaterRate = rates.find((r) => r.name === 'water')?.rate ?? 100;
+
+  const adjustSinchaiOverride = (
+    bucket: 'byIrrigationType' | 'byCrop',
+    key: string,
+    delta: number
+  ) => {
+    setLocalSinchai((prev) => {
+      const current = prev[bucket][key];
+      const base = current ?? defaultWaterRate;
+      return {
+        ...prev,
+        [bucket]: {
+          ...prev[bucket],
+          [key]: Math.max(10, base + delta),
+        },
+      };
+    });
+  };
+
+  const resetSinchaiOverride = (bucket: 'byIrrigationType' | 'byCrop', key: string) => {
+    setLocalSinchai((prev) => ({
+      ...prev,
+      [bucket]: {
+        ...prev[bucket],
+        [key]: null,
+      },
+    }));
+  };
+
+  const handleAddCustomSinchaiItem = (kind: 'type' | 'crop') => {
+    const label = (kind === 'type' ? newTypeName : newCropName).trim();
+    const rawRate = parseFloat(kind === 'type' ? newTypeRate : newCropRate);
+    if (!label) return;
+    const key = `custom_${kind}_${Date.now()}`;
+    const rateVal = !Number.isNaN(rawRate) && rawRate > 0 ? rawRate : null;
+
+    setLocalSinchai((prev) => {
+      if (kind === 'type') {
+        return {
+          ...prev,
+          customIrrigationTypes: [...prev.customIrrigationTypes, { key, label }],
+          byIrrigationType: { ...prev.byIrrigationType, [key]: rateVal },
+        };
+      }
+      return {
+        ...prev,
+        customCrops: [...prev.customCrops, { key, label }],
+        byCrop: { ...prev.byCrop, [key]: rateVal },
+      };
+    });
+
+    if (kind === 'type') {
+      setNewTypeName('');
+      setNewTypeRate('');
+      setShowAddTypeForm(false);
+    } else {
+      setNewCropName('');
+      setNewCropRate('');
+      setShowAddCropForm(false);
+    }
+  };
+
+  const handleSaveSinchaiRates = async () => {
+    try {
+      await updateSinchaiRates(localSinchai);
+      setSinchaiSaveStatus(t.ratesSavedMsg);
+      setTimeout(() => setSinchaiSaveStatus(''), 2500);
+    } catch {
+      setSinchaiSaveStatus(t.ratesSaveError);
+    }
+  };
+
+  const handleCheckForUpdate = async () => {
+    if (isOffline) {
+      setUpdateMsg(t.offlineWarning);
+      return;
+    }
+    setCheckingUpdate(true);
+    setUpdateMsg('');
+    try {
+      const info = await checkForGithubUpdate();
+      if (!info) {
+        setUpdateMsg(t.updateCheckError);
+      } else if (info.hasUpdate) {
+        setFoundRelease(info);
+        setShowUpdateModal(true);
+      } else {
+        setUpdateMsg(t.upToDateMsg);
+      }
+    } catch {
+      setUpdateMsg(t.updateCheckError);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   useEffect(() => {
     setNameInput(currentUser?.name || '');
@@ -465,6 +591,188 @@ export default function Settings() {
     </View>
   );
 
+  const renderSinchaiRatesCard = () => {
+    const irrigationItems = [
+      ...BUILTIN_IRRIGATION_TYPES.map((k) => ({
+        key: k,
+        label: (t[k as keyof typeof t] as string) || k,
+      })),
+      ...(localSinchai.customIrrigationTypes || []),
+    ];
+    const cropItems = [
+      ...BUILTIN_CROP_KEYS.map((k) => ({
+        key: k,
+        label: (t[k as keyof typeof t] as string) || k,
+      })),
+      ...(localSinchai.customCrops || []),
+    ];
+
+    const renderOverrideList = (
+      bucket: 'byIrrigationType' | 'byCrop',
+      items: { key: string; label: string }[]
+    ) =>
+      items.map((item) => {
+        const val = localSinchai[bucket][item.key];
+        const isDefault = val === null || val === undefined;
+        const displayRate = isDefault ? defaultWaterRate : val;
+        return (
+          <View key={item.key} style={styles.sinchaiRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sinchaiLabel}>{item.label}</Text>
+              <Text style={styles.sinchaiSubTag}>
+                {isDefault ? `${t.defaultRateTag} (₹${defaultWaterRate})` : `₹${displayRate}`}
+              </Text>
+            </View>
+            <View style={styles.rateActions}>
+              {!isDefault && (
+                <TouchableOpacity
+                  style={styles.resetChip}
+                  onPress={() => resetSinchaiOverride(bucket, item.key)}
+                >
+                  <Text style={styles.resetChipText}>{t.useDefaultBtn}</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                style={styles.miniQtyBtn}
+                onPress={() => adjustSinchaiOverride(bucket, item.key, -25)}
+              >
+                <Text style={styles.miniQtyText}>-</Text>
+              </TouchableOpacity>
+              <Text style={styles.sinchaiValText}>₹{displayRate}</Text>
+              <TouchableOpacity
+                style={styles.miniQtyBtn}
+                onPress={() => adjustSinchaiOverride(bucket, item.key, 25)}
+              >
+                <Text style={styles.miniQtyText}>+</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        );
+      });
+
+    return (
+      <View style={styles.card}>
+        <View style={styles.sectionHeadingWrap}>
+          <Droplet size={16} color={theme.colors.primary} />
+          <Text style={styles.sectionHeadingText}>{t.sinchaiRatesTitle}</Text>
+        </View>
+        <Text style={styles.sinchaiDesc}>{t.sinchaiRatesSub}</Text>
+
+        {sinchaiSaveStatus ? (
+          <View style={styles.statusBanner}>
+            <Text style={styles.statusBannerText}>{sinchaiSaveStatus}</Text>
+          </View>
+        ) : null}
+
+        <Text style={styles.subGroupHeading}>{t.irrigationTypeLabel}</Text>
+        <View style={styles.sinchaiList}>{renderOverrideList('byIrrigationType', irrigationItems)}</View>
+
+        {showAddTypeForm ? (
+          <View style={styles.inlineAddRow}>
+            <TextInput
+              value={newTypeName}
+              onChangeText={setNewTypeName}
+              placeholder={t.customNamePlaceholder}
+              placeholderTextColor="#94a3b8"
+              style={[styles.textInput, { flex: 1 }]}
+            />
+            <TextInput
+              value={newTypeRate}
+              onChangeText={(v) => setNewTypeRate(v.replace(/\D/g, ''))}
+              placeholder={t.customRatePlaceholder}
+              placeholderTextColor="#94a3b8"
+              keyboardType="numeric"
+              style={[styles.textInput, { width: 82 }]}
+            />
+            <TouchableOpacity
+              style={styles.inlineAddConfirm}
+              onPress={() => handleAddCustomSinchaiItem('type')}
+            >
+              <Check size={16} color="#ffffff" />
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity
+            style={styles.addCustomLinkBtn}
+            onPress={() => setShowAddTypeForm(true)}
+          >
+            <Plus size={14} color={theme.colors.primary} />
+            <Text style={styles.addCustomLinkText}>{t.addCustomType}</Text>
+          </TouchableOpacity>
+        )}
+
+        <Text style={[styles.subGroupHeading, { marginTop: 14 }]}>{t.cropRateLabel}</Text>
+        <View style={styles.sinchaiList}>{renderOverrideList('byCrop', cropItems)}</View>
+
+        {showAddCropForm ? (
+          <View style={styles.inlineAddRow}>
+            <TextInput
+              value={newCropName}
+              onChangeText={setNewCropName}
+              placeholder={t.customNamePlaceholder}
+              placeholderTextColor="#94a3b8"
+              style={[styles.textInput, { flex: 1 }]}
+            />
+            <TextInput
+              value={newCropRate}
+              onChangeText={(v) => setNewCropRate(v.replace(/\D/g, ''))}
+              placeholder={t.customRatePlaceholder}
+              placeholderTextColor="#94a3b8"
+              keyboardType="numeric"
+              style={[styles.textInput, { width: 82 }]}
+            />
+            <TouchableOpacity
+              style={styles.inlineAddConfirm}
+              onPress={() => handleAddCustomSinchaiItem('crop')}
+            >
+              <Check size={16} color="#ffffff" />
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity
+            style={styles.addCustomLinkBtn}
+            onPress={() => setShowAddCropForm(true)}
+          >
+            <Plus size={14} color={theme.colors.primary} />
+            <Text style={styles.addCustomLinkText}>{t.addCustomCrop}</Text>
+          </TouchableOpacity>
+        )}
+
+        <TouchableOpacity style={[styles.saveRatesBtn, { marginTop: 12 }]} onPress={handleSaveSinchaiRates}>
+          <Check size={14} color="#ffffff" />
+          <Text style={styles.saveRatesText}>{t.saveRatesBtn}</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
+  const renderUpdateCard = () => (
+    <View style={styles.card}>
+      <View style={styles.sectionHeadingWrap}>
+        <DownloadCloud size={16} color={theme.colors.primary} />
+        <Text style={styles.sectionHeadingText}>{t.appUpdateTitle}</Text>
+      </View>
+      <Text style={styles.switchSub}>
+        {t.currentVersionLabel.replace('{version}', getInstalledVersion())}
+      </Text>
+      {updateMsg ? (
+        <View style={[styles.statusBanner, { marginTop: 10, marginBottom: 0 }]}>
+          <Text style={styles.statusBannerText}>{updateMsg}</Text>
+        </View>
+      ) : null}
+      <TouchableOpacity
+        style={styles.syncBtn}
+        onPress={handleCheckForUpdate}
+        disabled={checkingUpdate}
+      >
+        <DownloadCloud size={15} color={theme.colors.primary} />
+        <Text style={styles.syncBtnText}>
+          {checkingUpdate ? t.checkingUpdate : t.checkUpdateBtn}
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   const renderBackupCard = () => (
     <View style={styles.card}>
       <View style={styles.sectionHeadingWrap}>
@@ -498,7 +806,9 @@ export default function Settings() {
             <Text style={styles.cloudLinkedTitle}>
               {t.backupLinkedTitle.replace('{phone}', currentUser.phone)}
             </Text>
-            <Text style={styles.cloudLinkedSub}>{t.backupLinkedSub}</Text>
+            <Text style={styles.cloudLinkedSub}>
+              {isSyncing ? t.syncingNow : t.autoSyncActive} • {t.syncedDevicesSub}
+            </Text>
           </View>
         </View>
       ) : (
@@ -608,10 +918,12 @@ export default function Settings() {
               {renderLanguageCard()}
               {renderProfileCard()}
               {renderRatesCard()}
+              {renderSinchaiRatesCard()}
             </View>
             <View style={styles.tabletCol}>
               {renderBackupCard()}
               {renderOptionalPinCard()}
+              {renderUpdateCard()}
             </View>
           </View>
         ) : (
@@ -619,8 +931,10 @@ export default function Settings() {
             {renderLanguageCard()}
             {renderProfileCard()}
             {renderRatesCard()}
+            {renderSinchaiRatesCard()}
             {renderBackupCard()}
             {renderOptionalPinCard()}
+            {renderUpdateCard()}
           </>
         )}
       </ScrollView>
@@ -904,6 +1218,12 @@ export default function Settings() {
           </View>
         </View>
       </Modal>
+
+      <UpdateModal
+        visible={showUpdateModal}
+        release={foundRelease}
+        onClose={() => setShowUpdateModal(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -1324,5 +1644,84 @@ const styles = StyleSheet.create({
   forgotLinkBtn: {
     alignItems: 'center',
     paddingVertical: 6,
+  },
+  sinchaiDesc: {
+    fontSize: 12,
+    color: '#64748b',
+    lineHeight: 17,
+    marginBottom: 10,
+  },
+  subGroupHeading: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: theme.colors.primary,
+    marginBottom: 8,
+    textTransform: 'uppercase',
+  },
+  sinchaiList: {
+    gap: 10,
+    marginBottom: 8,
+  },
+  sinchaiRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingVertical: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  sinchaiLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1e293b',
+  },
+  sinchaiSubTag: {
+    fontSize: 11,
+    color: '#64748b',
+    fontWeight: '600',
+  },
+  sinchaiValText: {
+    width: 54,
+    textAlign: 'center',
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#0f172a',
+  },
+  resetChip: {
+    backgroundColor: '#f1f5f9',
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+  },
+  resetChipText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  addCustomLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 6,
+  },
+  addCustomLinkText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: theme.colors.primary,
+  },
+  inlineAddRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  inlineAddConfirm: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: theme.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

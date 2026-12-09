@@ -17,7 +17,12 @@ import { theme } from '../../lib/theme';
 import { useResponsiveLayout } from '../../lib/responsive';
 import VoiceInput from '../../components/VoiceInput';
 import FarmerLedgerPane from '../../components/FarmerLedgerPane';
-import ContactPickerModal, { normalizeIndianPhone } from '../../components/ContactPickerModal';
+import ContactPickerModal from '../../components/ContactPickerModal';
+import {
+  fetchPhoneContacts,
+  normalizeIndianPhone,
+  SimpleContact,
+} from '../../lib/contacts';
 import {
   Plus,
   Search,
@@ -44,15 +49,19 @@ export default function FarmersList() {
   const [showAddForm, setShowAddForm] = useState(false);
   const [showVoiceAssistant, setShowVoiceAssistant] = useState(false);
   const [showContactsModal, setShowContactsModal] = useState(false);
+  const [returnToAddForm, setReturnToAddForm] = useState(false);
   const [selectedFarmerId, setSelectedFarmerId] = useState<string | undefined>(paramFarmerId);
 
-  // New Farmer Form inputs
+  // New Farmer Form inputs + live contact autocomplete
   const [newName, setNewName] = useState('');
   const [newVillage, setNewVillage] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newNotes, setNewNotes] = useState('');
   const [formError, setFormError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [phoneContacts, setPhoneContacts] = useState<SimpleContact[]>([]);
+  const [contactsGranted, setContactsGranted] = useState(true);
+  const [activeSuggestField, setActiveSuggestField] = useState<'name' | 'phone' | null>(null);
 
   useEffect(() => {
     if (paramFarmerId) {
@@ -65,6 +74,22 @@ export default function FarmersList() {
       setShowAddForm(true);
     }
   }, [openAdd]);
+
+  const loadInlineContacts = async (forceRefresh = false) => {
+    const res = await fetchPhoneContacts({ forceRefresh, requestPermission: true });
+    setContactsGranted(res.granted);
+    if (res.granted) {
+      setPhoneContacts(res.contacts);
+    }
+  };
+
+  useEffect(() => {
+    if (!showAddForm) {
+      setActiveSuggestField(null);
+      return;
+    }
+    loadInlineContacts(false);
+  }, [showAddForm]);
 
   const activeVillages = useMemo(
     () =>
@@ -81,6 +106,36 @@ export default function FarmersList() {
     () => farmers.map((f) => f.phone || '').filter(Boolean),
     [farmers]
   );
+
+  const existingPhoneSet = useMemo(
+    () => new Set(existingPhones.map((p) => normalizeIndianPhone(p)).filter(Boolean)),
+    [existingPhones]
+  );
+
+  const contactSuggestions = useMemo(() => {
+    if (phoneContacts.length === 0 || !activeSuggestField) return [];
+    const exactPicked = phoneContacts.some(
+      (c) =>
+        c.name.toLowerCase() === newName.trim().toLowerCase() &&
+        normalizeIndianPhone(c.phone) === normalizeIndianPhone(newPhone)
+    );
+    if (exactPicked) return [];
+
+    const nameQ = newName.trim().toLowerCase();
+    const phoneQ = newPhone.replace(/\D/g, '');
+
+    if (activeSuggestField === 'name') {
+      if (!nameQ) return phoneContacts.slice(0, 6);
+      return phoneContacts
+        .filter((c) => c.name.toLowerCase().includes(nameQ) || c.phone.includes(nameQ))
+        .slice(0, 6);
+    }
+
+    if (!phoneQ) return phoneContacts.slice(0, 6);
+    return phoneContacts
+      .filter((c) => c.phone.includes(phoneQ) || c.name.toLowerCase().includes(phoneQ))
+      .slice(0, 6);
+  }, [phoneContacts, activeSuggestField, newName, newPhone]);
 
   const farmersWithBalances = useMemo(
     () =>
@@ -201,6 +256,66 @@ export default function FarmersList() {
     return { text: theme.colors.dangerDark, bg: theme.colors.dangerLight };
   };
 
+  const renderContactSuggestionsBox = (targetField: 'name' | 'phone') => {
+    if (activeSuggestField !== targetField) return null;
+
+    if (!contactsGranted) {
+      return (
+        <TouchableOpacity
+          style={styles.suggestPermHint}
+          onPress={() => loadInlineContacts(true)}
+        >
+          <BookUser size={14} color={theme.colors.primary} />
+          <Text style={styles.suggestPermText}>{t.allowContactsHint}</Text>
+        </TouchableOpacity>
+      );
+    }
+
+    if (contactSuggestions.length === 0) return null;
+
+    return (
+      <View style={styles.suggestBox}>
+        <View style={styles.suggestHeader}>
+          <Text style={styles.suggestHeaderText}>{t.contactSuggestionsLabel}</Text>
+          <Text style={styles.suggestHeaderHint}>{t.tapToFill}</Text>
+        </View>
+        {contactSuggestions.map((item) => {
+          const added = existingPhoneSet.has(item.phone);
+          return (
+            <TouchableOpacity
+              key={`${targetField}-${item.id}`}
+              style={styles.suggestRow}
+              onPress={() => {
+                setNewName(item.name);
+                setNewPhone(item.phone);
+                if (!newVillage && activeVillages.length > 0) {
+                  setNewVillage(activeVillages[0]);
+                }
+                setActiveSuggestField(null);
+                setFormError('');
+              }}
+            >
+              <View style={styles.suggestAvatar}>
+                <Text style={styles.suggestAvatarText}>
+                  {item.name.charAt(0).toUpperCase()}
+                </Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.suggestName} numberOfLines={1}>
+                  {item.name}
+                </Text>
+                <Text style={styles.suggestPhone}>{item.phone}</Text>
+              </View>
+              {added ? (
+                <Text style={styles.suggestAddedBadge}>{t.alreadyAdded}</Text>
+              ) : null}
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    );
+  };
+
   const renderAddFarmerFormFields = () => (
     <View style={isSplitView ? styles.modalFormCard : styles.formCard}>
       <TouchableOpacity style={styles.closeBtn} onPress={() => setShowAddForm(false)}>
@@ -211,7 +326,16 @@ export default function FarmersList() {
 
       <TouchableOpacity
         style={styles.contactFillBtn}
-        onPress={() => setShowContactsModal(true)}
+        onPress={() => {
+          if (isSplitView && showAddForm) {
+            // Avoid stacking two native Android Modals concurrently
+            setReturnToAddForm(true);
+            setShowAddForm(false);
+            setTimeout(() => setShowContactsModal(true), 120);
+          } else {
+            setShowContactsModal(true);
+          }
+        }}
       >
         <BookUser size={16} color={theme.colors.primary} />
         <Text style={styles.contactFillText}>{t.pickFromContacts}</Text>
@@ -227,17 +351,23 @@ export default function FarmersList() {
         <Text style={styles.label}>{t.farmerName} *</Text>
         <TextInput
           value={newName}
-          onChangeText={setNewName}
+          onFocus={() => setActiveSuggestField('name')}
+          onChangeText={(val) => {
+            setNewName(val);
+            setActiveSuggestField('name');
+          }}
           placeholder={language === 'english' ? 'e.g. Ramveer Singh' : 'जैसे: रामवीर सिंह'}
           placeholderTextColor="#94a3b8"
           style={styles.input}
         />
+        {renderContactSuggestionsBox('name')}
       </View>
 
       <View style={styles.formGroup}>
         <Text style={styles.label}>{t.village} *</Text>
         <TextInput
           value={newVillage}
+          onFocus={() => setActiveSuggestField(null)}
           onChangeText={setNewVillage}
           placeholder={language === 'english' ? 'e.g. Rampur' : 'जैसे: रामपुर'}
           placeholderTextColor="#94a3b8"
@@ -271,17 +401,23 @@ export default function FarmersList() {
           keyboardType="numeric"
           maxLength={10}
           value={newPhone}
-          onChangeText={(val) => setNewPhone(val.replace(/\D/g, ''))}
+          onFocus={() => setActiveSuggestField('phone')}
+          onChangeText={(val) => {
+            setNewPhone(val.replace(/\D/g, ''));
+            setActiveSuggestField('phone');
+          }}
           placeholder="9876543210"
           placeholderTextColor="#94a3b8"
           style={styles.input}
         />
+        {renderContactSuggestionsBox('phone')}
       </View>
 
       <View style={styles.formGroup}>
         <Text style={styles.label}>{t.notesOptional}</Text>
         <TextInput
           value={newNotes}
+          onFocus={() => setActiveSuggestField(null)}
           onChangeText={setNewNotes}
           placeholder={language === 'english' ? 'Optional note...' : 'जैसे: नलकूप के पास'}
           placeholderTextColor="#94a3b8"
@@ -506,6 +642,7 @@ export default function FarmersList() {
         >
           <View style={styles.modalBg}>
             <ScrollView
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.modalScrollCenter}
               showsVerticalScrollIndicator={false}
             >
@@ -516,8 +653,17 @@ export default function FarmersList() {
 
         <ContactPickerModal
           visible={showContactsModal}
-          onClose={() => setShowContactsModal(false)}
-          onPickSingle={handlePickSingleContact}
+          onClose={() => {
+            setShowContactsModal(false);
+            if (returnToAddForm) {
+              setReturnToAddForm(false);
+              setShowAddForm(true);
+            }
+          }}
+          onPickSingle={(c) => {
+            setReturnToAddForm(false);
+            handlePickSingleContact(c);
+          }}
           onImportMany={handleImportManyContacts}
           existingPhones={existingPhones}
           recentVillages={activeVillages}
@@ -560,7 +706,11 @@ export default function FarmersList() {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+      >
         {showVoiceAssistant ? <VoiceInput onParsedResult={handleVoiceParsed} /> : null}
         {showAddForm ? renderAddFarmerFormFields() : null}
 
@@ -1057,5 +1207,93 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '900',
     marginTop: 2,
+  },
+  suggestPermHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    backgroundColor: '#f0fdf4',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#bbf7d0',
+  },
+  suggestPermText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: theme.colors.primary,
+    flex: 1,
+  },
+  suggestBox: {
+    marginTop: 6,
+    backgroundColor: '#f8fafc',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    overflow: 'hidden',
+  },
+  suggestHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: '#f0fdf4',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e2e8f0',
+  },
+  suggestHeaderText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: theme.colors.primary,
+  },
+  suggestHeaderHint: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#64748b',
+  },
+  suggestRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e2e8f0',
+    backgroundColor: '#ffffff',
+  },
+  suggestAvatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    backgroundColor: '#dcfce7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  suggestAvatarText: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: theme.colors.primary,
+  },
+  suggestName: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  suggestPhone: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748b',
+  },
+  suggestAddedBadge: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: theme.colors.primary,
+    backgroundColor: '#f0fdf4',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 8,
   },
 });

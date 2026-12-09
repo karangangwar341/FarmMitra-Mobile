@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { create } from 'zustand';
 import NetInfo from '@react-native-community/netinfo';
 import {
@@ -12,6 +13,7 @@ import {
 import { reconstructLedgerFIFO } from './fifo';
 import { Language } from './translations';
 import { createLocalUserId, sha256Hex, verifyPinLocal } from './security';
+import { normalizeIndianPhone } from './contacts';
 
 const BACKEND_URL = 'https://farmmitra-ysq7.onrender.com';
 
@@ -31,6 +33,368 @@ export interface UserSession {
 export interface ServiceRateConfig {
   name: string;
   rate: number;
+}
+
+export interface CustomRateMeta {
+  key: string;
+  label: string;
+}
+
+export interface SinchaiRateSettings {
+  byIrrigationType: Record<string, number | null>;
+  byCrop: Record<string, number | null>;
+  customIrrigationTypes: CustomRateMeta[];
+  customCrops: CustomRateMeta[];
+}
+
+export const BUILTIN_IRRIGATION_TYPES = [
+  'tubewell',
+  'diesel_engine',
+  'canal',
+  'solar_pump',
+  'drip',
+] as const;
+
+export const BUILTIN_CROP_KEYS = [
+  'wheat',
+  'paddy',
+  'potato',
+  'sugarcane',
+  'mustard',
+  'maize',
+  'mentha',
+  'vegetables',
+  'other',
+] as const;
+
+export const DEFAULT_SINCHAI_RATES: SinchaiRateSettings = {
+  byIrrigationType: {
+    tubewell: null,
+    diesel_engine: null,
+    canal: null,
+    solar_pump: null,
+    drip: null,
+  },
+  byCrop: {
+    wheat: null,
+    paddy: null,
+    potato: null,
+    sugarcane: null,
+    mustard: null,
+    maize: null,
+    mentha: null,
+    vegetables: null,
+    other: null,
+  },
+  customIrrigationTypes: [],
+  customCrops: [],
+};
+
+function normalizeSinchaiRates(raw?: Partial<SinchaiRateSettings> | null): SinchaiRateSettings {
+  return {
+    byIrrigationType: {
+      ...DEFAULT_SINCHAI_RATES.byIrrigationType,
+      ...(raw?.byIrrigationType || {}),
+    },
+    byCrop: {
+      ...DEFAULT_SINCHAI_RATES.byCrop,
+      ...(raw?.byCrop || {}),
+    },
+    customIrrigationTypes: Array.isArray(raw?.customIrrigationTypes)
+      ? raw.customIrrigationTypes
+      : [],
+    customCrops: Array.isArray(raw?.customCrops) ? raw.customCrops : [],
+  };
+}
+
+export function resolveSinchaiRate(
+  serviceName: string,
+  irrigationType: string,
+  cropName: string,
+  activeRates: ServiceRateConfig[],
+  sinchaiRates: SinchaiRateSettings
+): { rate: number; source: 'irrigation' | 'crop' | 'default' } {
+  const defaultRate = activeRates.find((r) => r.name === serviceName)?.rate ?? 100;
+  if (serviceName !== 'water') {
+    return { rate: defaultRate, source: 'default' };
+  }
+
+  if (irrigationType && irrigationType !== 'default') {
+    const typeRate = sinchaiRates.byIrrigationType[irrigationType];
+    if (typeof typeRate === 'number' && typeRate > 0) {
+      return { rate: typeRate, source: 'irrigation' };
+    }
+  }
+
+  if (cropName) {
+    const cropRate = sinchaiRates.byCrop[cropName];
+    if (typeof cropRate === 'number' && cropRate > 0) {
+      return { rate: cropRate, source: 'crop' };
+    }
+  }
+
+  return { rate: defaultRate, source: 'default' };
+}
+
+function getRecordTimestamp(item: { updatedAt?: string; createdAt?: string; date?: string }): number {
+  const raw = item.updatedAt || item.createdAt || item.date;
+  const parsed = raw ? Date.parse(raw) : 0;
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+/**
+ * Merges cloud and local records without losing unsynced offline edits,
+ * remapping conflicting offline village/farmer IDs onto canonical cloud IDs,
+ * and recalculating FIFO allocations deterministically across devices.
+ */
+function mergeLocalAndCloudRecords(params: {
+  local: {
+    villages: LocalVillage[];
+    farmers: LocalFarmer[];
+    entries: LocalEntry[];
+    payments: LocalPayment[];
+  };
+  cloud: {
+    villages: LocalVillage[];
+    farmers: LocalFarmer[];
+    entries: LocalEntry[];
+    payments: LocalPayment[];
+  };
+  queue: SyncQueueItem[];
+  userId: string;
+}) {
+  const { local, cloud, queue, userId } = params;
+
+  // 1. Canonicalize villages by case-insensitive name so Postgres unique(name, userId)
+  // never causes a foreign key mismatch when two devices create the same village offline.
+  const villageIdRemap = new Map<string, string>();
+  const cloudVillageByName = new Map<string, LocalVillage>();
+  const villageMap = new Map<string, LocalVillage>();
+
+  for (const cv of cloud.villages) {
+    const v = { ...cv, userId: cv.userId || userId };
+    villageMap.set(v.id, v);
+    cloudVillageByName.set(v.name.trim().toLowerCase(), v);
+  }
+
+  for (const lv of local.villages) {
+    const key = lv.name.trim().toLowerCase();
+    const existingCloud = cloudVillageByName.get(key);
+    if (existingCloud) {
+      if (lv.id !== existingCloud.id) {
+        villageIdRemap.set(lv.id, existingCloud.id);
+      }
+    } else if (!villageMap.has(lv.id)) {
+      villageMap.set(lv.id, { ...lv, userId: lv.userId || userId });
+    }
+  }
+
+  const villages = Array.from(villageMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const villageNameById = new Map(villages.map((v) => [v.id, v.name]));
+
+  // 2. Merge farmers using Last-Write-Wins on same ID + deduplication on identical
+  // offline-created farmer records (same phone or same name+village).
+  const farmerIdRemap = new Map<string, string>();
+  const farmerMap = new Map<string, LocalFarmer>();
+  const cloudFarmerByPhone = new Map<string, LocalFarmer>();
+  const cloudFarmerByNameVillage = new Map<string, LocalFarmer>();
+
+  for (const cf of cloud.farmers) {
+    const vId = cf.villageId ? villageIdRemap.get(cf.villageId) || cf.villageId : undefined;
+    const vName = cf.villageName || (vId ? villageNameById.get(vId) : undefined) || 'अज्ञात';
+    const clean: LocalFarmer = {
+      ...cf,
+      userId: cf.userId || userId,
+      villageId: vId,
+      villageName: vName,
+    };
+    farmerMap.set(clean.id, clean);
+    const normPhone = cf.phone ? normalizeIndianPhone(cf.phone) : '';
+    if (normPhone.length >= 10) {
+      cloudFarmerByPhone.set(normPhone, clean);
+    }
+    cloudFarmerByNameVillage.set(
+      `${cf.name.trim().toLowerCase()}::${vName.trim().toLowerCase()}`,
+      clean
+    );
+  }
+
+  for (const lf of local.farmers) {
+    const mappedVillageId = lf.villageId ? villageIdRemap.get(lf.villageId) || lf.villageId : undefined;
+    const mappedVillageName =
+      lf.villageName || (mappedVillageId ? villageNameById.get(mappedVillageId) : undefined) || 'अज्ञात';
+
+    const byId = farmerMap.get(lf.id);
+    if (byId) {
+      const preferLocal = getRecordTimestamp(lf) > getRecordTimestamp(byId);
+      const winner = preferLocal ? lf : byId;
+      const other = preferLocal ? byId : lf;
+      farmerMap.set(lf.id, {
+        ...other,
+        ...winner,
+        villageId: mappedVillageId || byId.villageId,
+        villageName: winner.villageName || other.villageName || mappedVillageName,
+        phone: winner.phone || other.phone,
+        notes: winner.notes || other.notes,
+        userId,
+      });
+      continue;
+    }
+
+    const normPhone = lf.phone ? normalizeIndianPhone(lf.phone) : '';
+    const matchByPhone =
+      normPhone.length >= 10 ? cloudFarmerByPhone.get(normPhone) : undefined;
+    const matchByName = cloudFarmerByNameVillage.get(
+      `${lf.name.trim().toLowerCase()}::${mappedVillageName.trim().toLowerCase()}`
+    );
+    const canonicalMatch =
+      matchByPhone && matchByPhone.name.trim().toLowerCase() === lf.name.trim().toLowerCase()
+        ? matchByPhone
+        : matchByName;
+
+    if (canonicalMatch) {
+      farmerIdRemap.set(lf.id, canonicalMatch.id);
+      farmerMap.set(canonicalMatch.id, {
+        ...canonicalMatch,
+        phone: canonicalMatch.phone || lf.phone,
+        notes: canonicalMatch.notes || lf.notes,
+      });
+    } else {
+      farmerMap.set(lf.id, {
+        ...lf,
+        villageId: mappedVillageId,
+        villageName: mappedVillageName,
+        userId: lf.userId || userId,
+      });
+    }
+  }
+
+  const farmers = Array.from(farmerMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const farmerNameById = new Map(farmers.map((f) => [f.id, f.name]));
+
+  // 3. Union entries & payments by ID (Last-Write-Wins if same ID was edited on both devices)
+  const entryMap = new Map<string, LocalEntry>();
+  for (const ce of cloud.entries) {
+    const fId = farmerIdRemap.get(ce.farmerId) || ce.farmerId;
+    entryMap.set(ce.id, {
+      ...ce,
+      farmerId: fId,
+      farmerName: ce.farmerName || farmerNameById.get(fId) || 'Kisan',
+      userId: ce.userId || userId,
+    });
+  }
+  for (const le of local.entries) {
+    const fId = farmerIdRemap.get(le.farmerId) || le.farmerId;
+    const existing = entryMap.get(le.id);
+    if (!existing || getRecordTimestamp(le) > getRecordTimestamp(existing)) {
+      entryMap.set(le.id, {
+        ...le,
+        farmerId: fId,
+        farmerName: le.farmerName || farmerNameById.get(fId) || existing?.farmerName || 'Kisan',
+        userId: le.userId || userId,
+      });
+    }
+  }
+
+  const paymentMap = new Map<string, LocalPayment>();
+  for (const cp of cloud.payments) {
+    const fId = farmerIdRemap.get(cp.farmerId) || cp.farmerId;
+    paymentMap.set(cp.id, {
+      ...cp,
+      farmerId: fId,
+      farmerName: cp.farmerName || farmerNameById.get(fId) || 'Kisan',
+      userId: cp.userId || userId,
+    });
+  }
+  for (const lp of local.payments) {
+    const fId = farmerIdRemap.get(lp.farmerId) || lp.farmerId;
+    const existing = paymentMap.get(lp.id);
+    if (!existing || getRecordTimestamp(lp) > getRecordTimestamp(existing)) {
+      paymentMap.set(lp.id, {
+        ...lp,
+        farmerId: fId,
+        farmerName: lp.farmerName || farmerNameById.get(fId) || existing?.farmerName || 'Kisan',
+        userId: lp.userId || userId,
+      });
+    }
+  }
+
+  const allEntries = Array.from(entryMap.values());
+  const allPayments = Array.from(paymentMap.values());
+
+  // 4. Deterministic FIFO recomputation across merged entries + payments per farmer
+  const allAllocations: LocalAllocation[] = [];
+  const affectedFarmerIds = new Set([
+    ...allEntries.map((e) => e.farmerId),
+    ...allPayments.map((p) => p.farmerId),
+  ]);
+
+  const nowIso = new Date().toISOString();
+  for (const fId of affectedFarmerIds) {
+    const fEntries = allEntries.filter((e) => e.farmerId === fId);
+    const fPayments = allPayments.filter((p) => p.farmerId === fId);
+    const rec = reconstructLedgerFIFO(fEntries, fPayments);
+
+    for (const ue of rec.updatedEntries) {
+      const target = fEntries.find((e) => e.id === ue.id);
+      if (target) {
+        target.remainingAmount = ue.remainingAmount;
+        target.status = ue.status;
+      }
+    }
+    for (const pay of fPayments) {
+      const unalloc = rec.unallocatedPayments.find((up) => up.paymentId === pay.id);
+      pay.remainingAmount = unalloc ? unalloc.remainingAmount : 0;
+    }
+    for (const alloc of rec.allocations) {
+      allAllocations.push({
+        id: alloc.id,
+        entryId: alloc.entryId,
+        paymentId: alloc.paymentId,
+        amount: alloc.amount,
+        createdAt: nowIso,
+      });
+    }
+  }
+
+  allEntries.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  allPayments.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+  // 5. Remap pending queue items so IDs match canonical cloud villages/farmers
+  const remappedQueue: SyncQueueItem[] = [];
+  for (const item of queue) {
+    if (!item?.payload) continue;
+    if (item.action === 'CREATE_VILLAGE') {
+      if (villageIdRemap.has(item.payload.id)) continue;
+      remappedQueue.push({ ...item, payload: { ...item.payload, userId } });
+    } else if (item.action === 'CREATE_FARMER') {
+      if (farmerIdRemap.has(item.payload.id)) continue;
+      const vId = item.payload.villageId
+        ? villageIdRemap.get(item.payload.villageId) || item.payload.villageId
+        : undefined;
+      remappedQueue.push({
+        ...item,
+        payload: { ...item.payload, villageId: vId, userId },
+      });
+    } else if (item.action === 'CREATE_ENTRY' || item.action === 'CREATE_PAYMENT') {
+      const fId = farmerIdRemap.get(item.payload.farmerId) || item.payload.farmerId;
+      remappedQueue.push({
+        ...item,
+        payload: { ...item.payload, farmerId: fId, userId },
+      });
+    } else {
+      remappedQueue.push({ ...item, payload: { ...item.payload, userId } });
+    }
+  }
+
+  return {
+    villages,
+    farmers,
+    entries: allEntries,
+    payments: allPayments,
+    allocations: allAllocations,
+    remappedQueue,
+  };
 }
 
 const DEFAULT_RATES: ServiceRateConfig[] = [
@@ -83,6 +447,7 @@ interface LedgerState {
   language: Language;
   theme: 'light' | 'dark';
   activeRates: ServiceRateConfig[];
+  sinchaiRates: SinchaiRateSettings;
   villages: LocalVillage[];
   farmers: LocalFarmer[];
   entries: LocalEntry[];
@@ -113,6 +478,7 @@ interface LedgerState {
   setLanguage: (lang: Language) => Promise<void>;
   setTheme: (theme: 'light' | 'dark') => Promise<void>;
   updateRates: (rates: ServiceRateConfig[]) => Promise<void>;
+  updateSinchaiRates: (rates: SinchaiRateSettings) => Promise<void>;
   updateProfile: (updates: { name?: string; businessName?: string; phone?: string }) => Promise<void>;
   setCurrentUser: (user: UserSession | null) => Promise<void>;
   setOfflineStatus: (offline: boolean) => void;
@@ -161,13 +527,39 @@ interface LedgerState {
 }
 
 export const useLedgerStore = create<LedgerState>((set, get) => {
-  // Automatically back up queued changes whenever internet returns
+  let syncInFlight = false;
+  let syncPendingAfter = false;
+  let autoSyncTimer: ReturnType<typeof setInterval> | null = null;
+
+  const ensureAutoSyncStarted = () => {
+    if (autoSyncTimer) return;
+    AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && !get().isOffline && get().autoBackupEnabled && get().isInitialized) {
+        get().syncWithCloud();
+      }
+    });
+    autoSyncTimer = setInterval(() => {
+      const st = get();
+      if (
+        AppState.currentState === 'active' &&
+        !st.isOffline &&
+        st.autoBackupEnabled &&
+        st.isInitialized &&
+        st.currentUser?.id &&
+        (st.currentUser.isCloudLinked || st.syncQueueLength > 0)
+      ) {
+        st.syncWithCloud();
+      }
+    }, 20000);
+  };
+
+  // Automatically sync whenever internet returns
   NetInfo.addEventListener((state) => {
     const isOffline = !(state.isConnected && state.isInternetReachable !== false);
     const wasOffline = get().isOffline;
     set({ isOffline });
 
-    if (wasOffline && !isOffline && get().autoBackupEnabled) {
+    if (wasOffline && !isOffline && get().autoBackupEnabled && get().isInitialized) {
       get().syncWithCloud();
     }
   });
@@ -177,6 +569,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     language: 'hinglish',
     theme: 'light',
     activeRates: DEFAULT_RATES,
+    sinchaiRates: DEFAULT_SINCHAI_RATES,
     villages: [],
     farmers: [],
     entries: [],
@@ -200,6 +593,8 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         const language: Language = (await localDB.getSetting('language')) || 'hinglish';
         const theme = (await localDB.getSetting('theme')) || 'light';
         const activeRates = await localDB.getSetting('activeRates');
+        const storedSinchaiRates = await localDB.getSetting('sinchaiRates');
+        const sinchaiRates = normalizeSinchaiRates(storedSinchaiRates);
         const isOnboarded = (await localDB.getSetting('isOnboarded')) || false;
         const lastBackupAt = await localDB.getSetting('lastBackupAt');
         const storedAutoBackup = await localDB.getSetting('autoBackupEnabled');
@@ -263,6 +658,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
           language,
           theme,
           activeRates: activeRates || DEFAULT_RATES,
+          sinchaiRates,
           isOnboarded: isOnboarded || hasAnyLocalData,
           isPinLocked: shouldLock,
           autoBackupEnabled,
@@ -276,12 +672,14 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
           isInitialized: true,
         });
 
+        ensureAutoSyncStarted();
+
         const netState = await NetInfo.fetch();
         const isOnline = !!(netState.isConnected && netState.isInternetReachable !== false);
         set({ isOffline: !isOnline });
 
-        // Silently back up any pending items if online and autoBackup is enabled
-        if (isOnline && autoBackupEnabled && queue.length > 0) {
+        // Silently two-way sync on launch if online (pushes local queue + pulls other device changes)
+        if (isOnline && autoBackupEnabled && currentUser && (currentUser.isCloudLinked || queue.length > 0)) {
           get().syncWithCloud();
         }
       } catch (err) {
@@ -349,11 +747,30 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
       await localDB.saveSetting('activeRates', rates);
       set({ activeRates: rates });
 
-      const { currentUser, autoBackupEnabled } = get();
+      const { currentUser, autoBackupEnabled, sinchaiRates } = get();
       if (currentUser) {
         await localDB.enqueue({
           action: 'UPDATE_SETTINGS',
-          payload: { rates, userId: currentUser.id },
+          payload: { rates, sinchaiRates, userId: currentUser.id },
+          timestamp: Date.now(),
+        });
+        set({ syncQueueLength: (await localDB.getQueue()).length });
+        if (autoBackupEnabled) {
+          get().syncWithCloud();
+        }
+      }
+    },
+
+    updateSinchaiRates: async (nextSinchaiRates) => {
+      const normalized = normalizeSinchaiRates(nextSinchaiRates);
+      await localDB.saveSetting('sinchaiRates', normalized);
+      set({ sinchaiRates: normalized });
+
+      const { currentUser, autoBackupEnabled, activeRates } = get();
+      if (currentUser) {
+        await localDB.enqueue({
+          action: 'UPDATE_SETTINGS',
+          payload: { rates: activeRates, sinchaiRates: normalized, userId: currentUser.id },
           timestamp: Date.now(),
         });
         set({ syncQueueLength: (await localDB.getQueue()).length });
@@ -717,63 +1134,125 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     },
 
     syncWithCloud: async () => {
-      if (get().isSyncing || get().isOffline) return false;
+      if (get().isOffline) return false;
+      if (syncInFlight) {
+        syncPendingAfter = true;
+        return true;
+      }
 
-      const queue = await localDB.getQueue();
-      if (queue.length === 0) return true;
+      const userId = get().currentUser?.id;
+      let queue = await localDB.getQueue();
+      if (!userId && queue.length === 0) return true;
 
+      syncInFlight = true;
       set({ isSyncing: true, lastBackupError: null });
 
       try {
-        const response = await fetch(`${BACKEND_URL}/api/sync`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ batch: queue }),
-        });
+        // Step 1: Pull remote updates & resolve conflicts before pushing pending queue
+        if (userId) {
+          try {
+            const pullRes = await fetch(
+              `${BACKEND_URL}/api/sync?userId=${encodeURIComponent(userId)}`
+            );
+            if (pullRes.ok) {
+              const pullJson = await pullRes.json();
+              if (pullJson?.success && pullJson?.data) {
+                const cloudHydrated = hydrateCloudRecords(pullJson.data, userId);
+                const latestLocal = await localDB.getAllRecords();
+                const latestQueue = await localDB.getQueue();
+                const merged = mergeLocalAndCloudRecords({
+                  local: latestLocal,
+                  cloud: cloudHydrated,
+                  queue: latestQueue,
+                  userId,
+                });
 
-        if (response.ok) {
+                await localDB.syncCloudData({
+                  villages: merged.villages,
+                  farmers: merged.farmers,
+                  entries: merged.entries,
+                  payments: merged.payments,
+                  allocations: merged.allocations,
+                });
+                await localDB.replaceQueue(merged.remappedQueue);
+
+                set({
+                  villages: merged.villages,
+                  farmers: merged.farmers,
+                  entries: merged.entries,
+                  payments: merged.payments,
+                  allocations: merged.allocations,
+                  syncQueueLength: merged.remappedQueue.length,
+                });
+                queue = merged.remappedQueue;
+              }
+            }
+          } catch (pullErr) {
+            console.warn('Pull before push skipped:', pullErr);
+          }
+        }
+
+        // Step 2: Push pending local changes if any
+        if (queue.length > 0) {
+          const response = await fetch(`${BACKEND_URL}/api/sync`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ batch: queue }),
+          });
+
+          if (!response.ok) {
+            const errData = await response.json().catch(() => ({}));
+            const msg = errData.error || response.statusText || 'Sync failed';
+            console.warn('Background sync failed:', msg);
+            set({
+              isSyncing: false,
+              syncQueueLength: (await localDB.getQueue()).length,
+              lastBackupError: msg,
+            });
+            return false;
+          }
+
           for (const item of queue) {
             if (item.id !== undefined) {
               await localDB.dequeue(item.id);
             }
           }
-
-          const now = new Date().toISOString();
-          await localDB.saveSetting('lastBackupAt', now);
-          const remainingQueue = await localDB.getQueue();
-
-          set({
-            isSyncing: false,
-            syncQueueLength: remainingQueue.length,
-            lastBackupAt: now,
-            lastBackupError: null,
-          });
-          return true;
-        } else {
-          const errData = await response.json().catch(() => ({}));
-          const msg = errData.error || response.statusText || 'Backup failed';
-          console.warn('Background backup failed:', msg);
-          set({
-            isSyncing: false,
-            syncQueueLength: (await localDB.getQueue()).length,
-            lastBackupError: msg,
-          });
-          return false;
         }
+
+        const now = new Date().toISOString();
+        await localDB.saveSetting('lastBackupAt', now);
+        const remainingQueue = await localDB.getQueue();
+
+        set({
+          isSyncing: false,
+          syncQueueLength: remainingQueue.length,
+          lastBackupAt: now,
+          lastBackupError: null,
+        });
+        return true;
       } catch (err: any) {
-        console.error('Background backup failed:', err);
+        console.error('Background sync failed:', err);
         set({
           isSyncing: false,
           syncQueueLength: (await localDB.getQueue()).length,
           lastBackupError: err?.message || 'Network error',
         });
         return false;
+      } finally {
+        syncInFlight = false;
+        if (syncPendingAfter && !get().isOffline && get().autoBackupEnabled) {
+          syncPendingAfter = false;
+          get().syncWithCloud();
+        }
       }
     },
 
     backupFullSnapshot: async () => {
-      if (get().isSyncing || get().isOffline) return false;
-      const { currentUser, villages, farmers, entries, payments, activeRates } = get();
+      if (get().isOffline) return false;
+      // First run two-way conflict-resolving merge so we never push stale IDs or miss remote data
+      await get().syncWithCloud();
+
+      const { currentUser, villages, farmers, entries, payments, activeRates, sinchaiRates } = get();
       const userId = currentUser?.id || createLocalUserId();
 
       // Build an idempotent snapshot batch so even previously-untracked local records get backed up
@@ -824,7 +1303,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         {
           id: 999999,
           action: 'UPDATE_SETTINGS' as const,
-          payload: { rates: activeRates, userId },
+          payload: { rates: activeRates, sinchaiRates, userId },
           timestamp: Date.now(),
         },
       ];
@@ -867,12 +1346,6 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
 
     fetchDataFromCloud: async (userId: string) => {
       if (get().isOffline) return false;
-      // Never wipe unsynced local changes
-      const pending = await localDB.getQueue();
-      if (pending.length > 0) {
-        await get().syncWithCloud();
-      }
-
       try {
         const response = await fetch(`${BACKEND_URL}/api/sync?userId=${encodeURIComponent(userId)}`);
         if (!response.ok) {
@@ -881,16 +1354,34 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         const res = await response.json();
         if (res.success && res.data) {
           const hydrated = hydrateCloudRecords(res.data, userId);
-          await localDB.syncCloudData(hydrated);
+          const localAll = await localDB.getAllRecords();
+          const queue = await localDB.getQueue();
+          const merged = mergeLocalAndCloudRecords({
+            local: localAll,
+            cloud: hydrated,
+            queue,
+            userId,
+          });
+
+          await localDB.syncCloudData({
+            villages: merged.villages,
+            farmers: merged.farmers,
+            entries: merged.entries,
+            payments: merged.payments,
+            allocations: merged.allocations,
+          });
+          await localDB.replaceQueue(merged.remappedQueue);
+
           const now = new Date().toISOString();
           await localDB.saveSetting('lastBackupAt', now);
 
           set({
-            villages: hydrated.villages,
-            farmers: hydrated.farmers,
-            entries: hydrated.entries,
-            payments: hydrated.payments,
-            allocations: hydrated.allocations,
+            villages: merged.villages,
+            farmers: merged.farmers,
+            entries: merged.entries,
+            payments: merged.payments,
+            allocations: merged.allocations,
+            syncQueueLength: merged.remappedQueue.length,
             lastBackupAt: now,
           });
           return true;
@@ -1094,7 +1585,13 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
           isPinLocked: false,
         });
 
-        await get().fetchDataFromCloud(restoredSession.id);
+        const hasLocalRecords =
+          get().farmers.length > 0 || get().entries.length > 0 || get().payments.length > 0;
+        if (hasLocalRecords) {
+          await get().backupFullSnapshot();
+        } else {
+          await get().fetchDataFromCloud(restoredSession.id);
+        }
         return { ok: true };
       } catch (err: any) {
         return { ok: false, error: err?.message || 'Network error while restoring backup.' };

@@ -2,7 +2,7 @@
   "expo": {
     "name": "FarmMitra",
     "slug": "farmmitra-mobile",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -28,7 +28,11 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.karangangar.farmmitramobile",
-      "versionCode": 5
+      "versionCode": 6,
+      "permissions": [
+        "android.permission.READ_CONTACTS",
+        "android.permission.REQUEST_INSTALL_PACKAGES"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"

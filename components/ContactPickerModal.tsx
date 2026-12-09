@@ -10,18 +10,14 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import * as Contacts from 'expo-contacts';
 import { useLedgerStore } from '../lib/store';
 import { translations } from '../lib/translations';
 import { theme } from '../lib/theme';
 import { useResponsiveLayout } from '../lib/responsive';
+import { fetchPhoneContacts, normalizeIndianPhone, SimpleContact } from '../lib/contacts';
 import { Search, X, Check, Phone as PhoneIcon, Users, UserPlus } from 'lucide-react-native';
 
-export interface SimpleContact {
-  id: string;
-  name: string;
-  phone: string;
-}
+export { normalizeIndianPhone, type SimpleContact };
 
 interface ContactPickerModalProps {
   visible: boolean;
@@ -30,14 +26,6 @@ interface ContactPickerModalProps {
   onImportMany: (contacts: { name: string; phone: string }[], villageName: string) => Promise<void>;
   existingPhones: string[];
   recentVillages: string[];
-}
-
-export function normalizeIndianPhone(raw: string): string {
-  const digits = (raw || '').replace(/\D/g, '');
-  if (digits.length > 10) {
-    return digits.slice(-10);
-  }
-  return digits;
 }
 
 export default function ContactPickerModal({
@@ -74,46 +62,22 @@ export default function ContactPickerModal({
     if (!villageName && recentVillages.length > 0) {
       setVillageName(recentVillages[0]);
     }
-    loadContacts();
+    loadContacts(true);
   }, [visible]);
 
-  const loadContacts = async () => {
+  const loadContacts = async (forceRefresh = false) => {
     setLoading(true);
     setPermissionDenied(false);
     try {
-      const { status } = await Contacts.requestPermissionsAsync();
-      if (status !== 'granted') {
+      const result = await fetchPhoneContacts({ forceRefresh, requestPermission: true });
+      if (!result.granted) {
         setPermissionDenied(true);
-        setLoading(false);
         return;
       }
-
-      const { data } = await Contacts.getContactsAsync({
-        fields: [Contacts.Fields.Name, Contacts.Fields.PhoneNumbers],
-        sort: Contacts.SortTypes.FirstName,
-      });
-
-      const seenPhones = new Set<string>();
-      const cleaned: SimpleContact[] = [];
-
-      for (const c of data) {
-        const name = (c.name || '').trim();
-        const firstNumber = c.phoneNumbers?.[0]?.number;
-        const phone = firstNumber ? normalizeIndianPhone(firstNumber) : '';
-        if (!name || !phone || phone.length < 7) continue;
-        if (seenPhones.has(phone)) continue;
-        seenPhones.add(phone);
-
-        cleaned.push({
-          id: c.id || phone,
-          name,
-          phone,
-        });
+      if (result.error) {
+        console.warn('Contacts read warning:', result.error);
       }
-
-      setContacts(cleaned);
-    } catch (err) {
-      console.error('Failed to load phone contacts', err);
+      setContacts(result.contacts);
     } finally {
       setLoading(false);
     }
@@ -244,7 +208,7 @@ export default function ContactPickerModal({
             <View style={styles.centerBox}>
               <Text style={styles.emptyEmoji}>🔒</Text>
               <Text style={styles.emptyText}>{t.permissionDeniedContacts}</Text>
-              <TouchableOpacity style={styles.retryBtn} onPress={loadContacts}>
+              <TouchableOpacity style={styles.retryBtn} onPress={() => loadContacts(true)}>
                 <Text style={styles.retryBtnText}>{t.continueBtn}</Text>
               </TouchableOpacity>
             </View>
@@ -257,6 +221,7 @@ export default function ContactPickerModal({
             <FlatList
               data={filteredContacts}
               keyExtractor={(item) => item.id}
+              keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.listContent}
               renderItem={({ item }) => {
